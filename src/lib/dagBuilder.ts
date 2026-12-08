@@ -1,4 +1,3 @@
-import dagre from '@dagrejs/dagre';
 import type { Edge, Node } from '@xyflow/react';
 import type {
   SessionSnapshot,
@@ -7,10 +6,10 @@ import type {
   TokenUsage,
   ToolCall,
 } from '../types/telemetry';
+import type { ForceLink } from './dagForce';
 
-export type LayoutDirection = 'TB' | 'LR';
 export type StatusFilter = 'all' | SessionStatus;
-export type DagNodeKind = 'root' | 'cluster' | 'tool' | 'subagent';
+export type DagNodeKind = 'root' | 'epoch' | 'cluster' | 'tool' | 'subagent';
 
 export interface DagNodeData extends Record<string, unknown> {
   kind: DagNodeKind;
@@ -22,10 +21,11 @@ export interface DagNodeData extends Record<string, unknown> {
   durationMs: number | null;
   tokens: TokenUsage | null;
   toolCount: number;
-  direction: LayoutDirection;
+  turnCount?: number;
   isFocusedSession?: boolean;
   expanded?: boolean;
   clusterId?: string;
+  epochId?: string;
   toolName?: string;
   toolArgs?: Record<string, unknown>;
   childSessionId?: string;
@@ -37,7 +37,7 @@ export interface BuildMultiSessionDagOptions {
   sessions: SessionSnapshot[];
   focusedSessionId: string | null;
   expandedClusters: Set<string>;
-  direction: LayoutDirection;
+  expandedEpochs: Set<string>;
   statusFilter: StatusFilter;
   toolQuery: string;
 }
@@ -59,12 +59,9 @@ interface TurnCluster {
   }>;
 }
 
-const NODE_SIZES: Record<DagNodeKind, { width: number; height: number }> = {
-  root: { width: 52, height: 52 },
-  cluster: { width: 44, height: 44 },
-  tool: { width: 36, height: 36 },
-  subagent: { width: 46, height: 46 },
-};
+const BUCKET_THRESHOLD = 24;
+const LIVE_TAIL_COUNT = 16;
+const EPOCH_SIZE = 20;
 
 function stepToStatus(step: StepEvent): SessionStatus {
   const s = step.status.toUpperCase();
@@ -127,35 +124,51 @@ function groupIntoClusters(sessionId: string, steps: StepEvent[]): TurnCluster[]
   return clusters;
 }
 
+function radialOffset(index: number, total: number, radius: number, phase = 0) {
+  const angle = phase + (index / Math.max(total, 1)) * Math.PI * 2;
+  return {
+    x: Math.round(Math.cos(angle) * radius),
+    y: Math.round(Math.sin(angle) * radius),
+  };
+}
+
 export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
   nodes: Node<DagNodeData>[];
   edges: Edge[];
+  links: ForceLink[];
   clusterIds: string[];
 } {
   const {
     sessions,
     focusedSessionId,
     expandedClusters,
-    direction,
+    expandedEpochs,
     statusFilter,
     toolQuery,
   } = options;
   const query = toolQuery.trim().toLowerCase();
   const liveById = new Map(sessions.map((s) => [s.id, s]));
 
-  const rawNodes: Node<DagNodeData>[] = [];
-  const rawEdges: Edge[] = [];
+  const nodes: Node<DagNodeData>[] = [];
+  const edges: Edge[] = [];
+  const links: ForceLink[] = [];
   const allClusterIds: string[] = [];
   const createdSubagentNodes = new Set<string>();
 
-  for (const session of sessions) {
+  const sessionOrbitRadius = sessions.length <= 1 ? 0 : 140 + sessions.length * 18;
+
+  sessions.forEach((session, sIdx) => {
     const isFocused = session.id === focusedSessionId;
     const rootId = `root-${session.id}`;
+    const anchor =
+      sessions.length <= 1
+        ? { x: 0, y: 0 }
+        : radialOffset(sIdx, sessions.length, sessionOrbitRadius, -Math.PI / 2);
 
-    rawNodes.push({
+    nodes.push({
       id: rootId,
       type: 'dagNode',
-      position: { x: 0, y: 0 },
+      position: anchor,
       data: {
         kind: 'root',
         sessionId: session.id,
@@ -166,15 +179,42 @@ export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
         durationMs: null,
         tokens: session.totalTokens,
         toolCount: session.steps.reduce((acc, s) => acc + s.toolCalls.length, 0),
-        direction,
         isFocusedSession: isFocused,
       },
     });
 
     const clusters = groupIntoClusters(session.id, session.steps);
-    let prevSpineId = rootId;
+    const shouldBucket = clusters.length > BUCKET_THRESHOLD;
+    const olderClusters = shouldBucket
+      ? clusters.slice(0, clusters.length - LIVE_TAIL_COUNT)
+      : [];
+    const tailClusters = shouldBucket
+      ? clusters.slice(clusters.length - LIVE_TAIL_COUNT)
+      : clusters;
 
-    for (const cluster of clusters) {
+    const addEdgeAndLink = (
+      id: string,
+      source: string,
+      target: string,
+      restLength: number,
+      opts?: { animated?: boolean; dashed?: boolean; targetSessionId?: string }
+    ) => {
+      edges.push({
+        id,
+        source,
+        target,
+        type: 'straight',
+        animated: opts?.animated,
+        style: opts?.dashed ? { strokeDasharray: '4 3' } : undefined,
+        data: { sessionId: session.id, targetSessionId: opts?.targetSessionId },
+      });
+      links.push({ source, target, restLength });
+    };
+
+    let prevSpineId = rootId;
+    let spineOrder = 0;
+
+    const emitCluster = (cluster: TurnCluster, parentId: string, spawnCenter: { x: number; y: number }) => {
       allClusterIds.push(cluster.id);
       const matchesStatus = statusFilter === 'all' || cluster.status === statusFilter;
       const matchesQuery =
@@ -182,13 +222,17 @@ export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
         cluster.label.toLowerCase().includes(query) ||
         cluster.tools.some((t) => t.call.name.toLowerCase().includes(query));
 
-      if (!matchesStatus || !matchesQuery) continue;
+      if (!matchesStatus || !matchesQuery) return parentId;
 
+      spineOrder++;
+      const off = radialOffset(spineOrder, 12, 72 + (spineOrder % 3) * 18, sIdx);
+      const pos = { x: spawnCenter.x + off.x, y: spawnCenter.y + off.y };
       const expanded = expandedClusters.has(cluster.id);
-      rawNodes.push({
+
+      nodes.push({
         id: cluster.id,
         type: 'dagNode',
-        position: { x: 0, y: 0 },
+        position: pos,
         data: {
           kind: 'cluster',
           sessionId: session.id,
@@ -200,30 +244,24 @@ export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
           durationMs: cluster.durationMs,
           tokens: cluster.tokens,
           toolCount: cluster.tools.length,
-          direction,
           isFocusedSession: isFocused,
           expanded,
         },
       });
 
-      rawEdges.push({
-        id: `e-${prevSpineId}-${cluster.id}`,
-        source: prevSpineId,
-        target: cluster.id,
-        type: 'smoothstep',
+      addEdgeAndLink(`e-${parentId}-${cluster.id}`, parentId, cluster.id, 68, {
         animated: cluster.status === 'running',
-        data: { sessionId: session.id },
       });
-      prevSpineId = cluster.id;
 
       if (expanded) {
         cluster.tools.forEach((tool, idx) => {
           if (query && !tool.call.name.toLowerCase().includes(query)) return;
           const toolId = `tool-${session.id}-${tool.stepIndex}-${idx}`;
-          rawNodes.push({
+          const tOff = radialOffset(idx, cluster.tools.length, 46, spineOrder);
+          nodes.push({
             id: toolId,
             type: 'dagNode',
-            position: { x: 0, y: 0 },
+            position: { x: pos.x + tOff.x, y: pos.y + tOff.y },
             data: {
               kind: 'tool',
               sessionId: session.id,
@@ -234,19 +272,13 @@ export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
               durationMs: tool.durationMs,
               tokens: null,
               toolCount: 0,
-              direction,
               isFocusedSession: isFocused,
               toolName: tool.call.name,
               toolArgs: tool.call.args,
             },
           });
-          rawEdges.push({
-            id: `e-${cluster.id}-${toolId}`,
-            source: cluster.id,
-            target: toolId,
-            type: 'smoothstep',
+          addEdgeAndLink(`e-${cluster.id}-${toolId}`, cluster.id, toolId, 48, {
             animated: tool.status === 'running',
-            data: { sessionId: session.id },
           });
         });
       }
@@ -257,16 +289,17 @@ export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
       for (const sub of clusterSubagents) {
         const childLive = liveById.get(sub.childSessionId);
         if (childLive) {
-          // Wire directly to the live child session's root node (zero duplicate node!)
-          rawEdges.push({
-            id: `e-${cluster.id}-root-${childLive.id}`,
-            source: cluster.id,
-            target: `root-${childLive.id}`,
-            type: 'smoothstep',
-            animated: childLive.status === 'running',
-            style: { strokeDasharray: '4 3' },
-            data: { sessionId: session.id, targetSessionId: childLive.id },
-          });
+          addEdgeAndLink(
+            `e-${cluster.id}-root-${childLive.id}`,
+            cluster.id,
+            `root-${childLive.id}`,
+            105,
+            {
+              animated: childLive.status === 'running',
+              dashed: true,
+              targetSessionId: childLive.id,
+            }
+          );
           continue;
         }
 
@@ -274,10 +307,10 @@ export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
         const subId = `subagent-${sub.childSessionId}`;
         if (!createdSubagentNodes.has(subId)) {
           createdSubagentNodes.add(subId);
-          rawNodes.push({
+          nodes.push({
             id: subId,
             type: 'dagNode',
-            position: { x: 0, y: 0 },
+            position: { x: pos.x + 88, y: pos.y - 36 },
             data: {
               kind: 'subagent',
               sessionId: session.id,
@@ -291,7 +324,6 @@ export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
               durationMs: null,
               tokens: null,
               toolCount: 0,
-              direction,
               isFocusedSession: isFocused,
               childSessionId: sub.childSessionId,
               isChildLive: false,
@@ -299,102 +331,86 @@ export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
             },
           });
         }
-        rawEdges.push({
-          id: `e-${cluster.id}-${subId}`,
-          source: cluster.id,
-          target: subId,
-          type: 'smoothstep',
-          style: { strokeDasharray: '4 3' },
-          data: { sessionId: session.id },
+        addEdgeAndLink(`e-${cluster.id}-${subId}`, cluster.id, subId, 86, {
+          dashed: true,
         });
       }
-    }
-  }
 
-  // Partition into connected components so independent session constellations never overlap
-  const adj = new Map<string, string[]>();
-  for (const node of rawNodes) adj.set(node.id, []);
-  for (const edge of rawEdges) {
-    adj.get(edge.source)?.push(edge.target);
-    adj.get(edge.target)?.push(edge.source);
-  }
+      return cluster.id;
+    };
 
-  const visited = new Set<string>();
-  const nodeById = new Map(rawNodes.map((n) => [n.id, n]));
-  const positioned = new Map<string, { x: number; y: number }>();
-  let offsetPrimary = 0;
-  const COMPONENT_GAP = 110;
+    // Smart Phase Bucketing for large sessions (>24 turns)
+    for (let i = 0; i < olderClusters.length; i += EPOCH_SIZE) {
+      const batch = olderClusters.slice(i, i + EPOCH_SIZE);
+      const first = batch[0];
+      const last = batch[batch.length - 1];
+      const epochId = `epoch-${session.id}-${first.turnNumber}-${last.turnNumber}`;
+      const isEpochExpanded = expandedEpochs.has(epochId);
 
-  for (const seed of rawNodes) {
-    if (visited.has(seed.id)) continue;
-    const compIds: string[] = [];
-    const queue = [seed.id];
-    visited.add(seed.id);
-    while (queue.length > 0) {
-      const curr = queue.shift()!;
-      compIds.push(curr);
-      for (const nxt of adj.get(curr) ?? []) {
-        if (!visited.has(nxt)) {
-          visited.add(nxt);
-          queue.push(nxt);
+      if (isEpochExpanded) {
+        for (const c of batch) {
+          prevSpineId = emitCluster(c, prevSpineId, anchor);
         }
+        continue;
       }
-    }
 
-    const compSet = new Set(compIds);
-    const graph = new dagre.graphlib.Graph();
-    graph.setDefaultEdgeLabel(() => ({}));
-    graph.setGraph({ rankdir: direction, nodesep: 58, ranksep: 68, edgesep: 28 });
-
-    for (const id of compIds) {
-      const node = nodeById.get(id)!;
-      graph.setNode(id, { ...NODE_SIZES[node.data.kind] });
-    }
-    for (const edge of rawEdges) {
-      if (compSet.has(edge.source) && compSet.has(edge.target)) {
-        graph.setEdge(edge.source, edge.target);
+      const epochTokens: TokenUsage = {
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+      };
+      let totalTools = 0;
+      let totalDuration = 0;
+      let epochStatus: SessionStatus = 'done';
+      for (const c of batch) {
+        totalTools += c.tools.length;
+        totalDuration += c.durationMs ?? 0;
+        epochTokens.inputTokens += c.tokens.inputTokens;
+        epochTokens.cacheReadTokens += c.tokens.cacheReadTokens;
+        epochTokens.outputTokens += c.tokens.outputTokens;
+        if (c.status === 'failed') epochStatus = 'failed';
       }
+
+      const matchesStatus = statusFilter === 'all' || epochStatus === statusFilter;
+      const matchesQuery =
+        !query ||
+        batch.some(
+          (c) =>
+            c.label.toLowerCase().includes(query) ||
+            c.tools.some((t) => t.call.name.toLowerCase().includes(query))
+        );
+      if (!matchesStatus || !matchesQuery) continue;
+
+      spineOrder++;
+      const off = radialOffset(spineOrder, 10, 82, sIdx);
+      nodes.push({
+        id: epochId,
+        type: 'dagNode',
+        position: { x: anchor.x + off.x, y: anchor.y + off.y },
+        data: {
+          kind: 'epoch',
+          sessionId: session.id,
+          epochId,
+          label: `Turns ${first.turnNumber}–${last.turnNumber}`,
+          subtitle: `${batch.length} turns · ${totalTools} tools`,
+          status: epochStatus,
+          stepIndex: first.stepIndex,
+          durationMs: totalDuration || null,
+          tokens: epochTokens,
+          toolCount: totalTools,
+          turnCount: batch.length,
+          isFocusedSession: isFocused,
+          expanded: false,
+        },
+      });
+      addEdgeAndLink(`e-${prevSpineId}-${epochId}`, prevSpineId, epochId, 74);
+      prevSpineId = epochId;
     }
 
-    dagre.layout(graph);
-
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    const localPos = new Map<string, { x: number; y: number }>();
-
-    for (const id of compIds) {
-      const node = nodeById.get(id)!;
-      const size = NODE_SIZES[node.data.kind];
-      const p = graph.node(id);
-      const x = Math.round(p.x - size.width / 2);
-      const y = Math.round(p.y - size.height / 2);
-      localPos.set(id, { x, y });
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, x + size.width);
-      maxY = Math.max(maxY, y + size.height);
+    for (const cluster of tailClusters) {
+      prevSpineId = emitCluster(cluster, prevSpineId, anchor);
     }
+  });
 
-    const compWidth = Math.max(1, maxX - minX);
-    const compHeight = Math.max(1, maxY - minY);
-
-    for (const [id, p] of localPos.entries()) {
-      const shifted =
-        direction === 'TB'
-          ? { x: p.x - minX + offsetPrimary, y: p.y - minY }
-          : { x: p.x - minX, y: p.y - minY + offsetPrimary };
-      positioned.set(id, shifted);
-    }
-
-    offsetPrimary += (direction === 'TB' ? compWidth : compHeight) + COMPONENT_GAP;
-  }
-
-  const nodes = rawNodes.map((node) => ({
-    ...node,
-    position: positioned.get(node.id) ?? { x: 0, y: 0 },
-  }));
-
-  return { nodes, edges: rawEdges, clusterIds: allClusterIds };
+  return { nodes, edges, links, clusterIds: allClusterIds };
 }

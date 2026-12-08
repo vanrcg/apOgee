@@ -9,10 +9,12 @@ export type ApogeeDagNode = Node<DagNodeData, 'dagNode'>;
 interface DagNodeRenderProps extends NodeProps<ApogeeDagNode> {
   dimmed?: boolean;
   onToggleCluster?: (clusterId: string) => void;
+  onToggleEpoch?: (epochId: string) => void;
 }
 
 const SIZE_MAP: Record<DagNodeKind, number> = {
   root: 28,
+  epoch: 24,
   subagent: 24,
   cluster: 20,
   tool: 14,
@@ -20,9 +22,21 @@ const SIZE_MAP: Record<DagNodeKind, number> = {
 
 const COLOR_VAR_MAP: Record<DagNodeKind, string> = {
   root: 'var(--node-root)',
+  epoch: 'var(--node-cluster)',
   cluster: 'var(--node-cluster)',
   tool: 'var(--node-tool)',
   subagent: 'var(--node-subagent)',
+};
+
+const CENTER_HANDLE_STYLE: React.CSSProperties = {
+  top: '50%',
+  left: '50%',
+  transform: 'translate(-50%, -50%)',
+  width: 2,
+  height: 2,
+  opacity: 0,
+  border: 0,
+  pointerEvents: 'none',
 };
 
 export function DagNodeCard({
@@ -30,19 +44,26 @@ export function DagNodeCard({
   selected,
   dimmed = false,
   onToggleCluster,
+  onToggleEpoch,
 }: DagNodeRenderProps) {
   const [hovered, setHovered] = useState(false);
   const isRunning = data.status === 'running';
   const isError = data.status === 'failed';
-  const isLR = data.direction === 'LR';
 
   const sizePx = SIZE_MAP[data.kind];
   const nodeColor = isError ? 'var(--status-failed)' : COLOR_VAR_MAP[data.kind];
 
-  const handleToggle = (e: React.MouseEvent) => {
+  const handleToggleCluster = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (data.clusterId && onToggleCluster) {
       onToggleCluster(data.clusterId);
+    }
+  };
+
+  const handleToggleEpoch = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (data.epochId && onToggleEpoch) {
+      onToggleEpoch(data.epochId);
     }
   };
 
@@ -58,13 +79,8 @@ export function DagNodeCard({
         zIndex: hovered ? 50 : 1,
       }}
     >
-      {data.kind !== 'root' && (
-        <Handle
-          type="target"
-          position={isLR ? Position.Left : Position.Top}
-          className="!h-1 !w-1 !border-0 !bg-transparent"
-        />
-      )}
+      <Handle type="target" position={Position.Top} style={CENTER_HANDLE_STYLE} />
+      <Handle type="source" position={Position.Bottom} style={CENTER_HANDLE_STYLE} />
 
       {isRunning && (
         <span
@@ -78,7 +94,8 @@ export function DagNodeCard({
           hovered ? 'scale-125' : 'scale-100'
         }`}
         style={{
-          backgroundColor: nodeColor,
+          backgroundColor: data.kind === 'epoch' ? 'var(--surface-tile)' : nodeColor,
+          border: data.kind === 'epoch' ? `2.5px solid ${nodeColor}` : undefined,
           boxShadow: selected
             ? `0 0 0 2px var(--bg-canvas), 0 0 0 4px ${nodeColor}`
             : data.isFocusedSession && data.kind === 'root'
@@ -91,6 +108,12 @@ export function DagNodeCard({
         {data.kind === 'cluster' && data.toolCount > 0 && (
           <span className="font-mono-data pointer-events-none absolute -top-2 -right-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-[var(--border-ink)] bg-[var(--surface-tile)] px-1 text-[8px] font-semibold text-[var(--text-primary)]">
             {data.toolCount}
+          </span>
+        )}
+
+        {data.kind === 'epoch' && data.turnCount && (
+          <span className="font-mono-data pointer-events-none absolute inset-0 flex items-center justify-center text-[9px] font-bold text-[var(--text-primary)]">
+            {data.turnCount}
           </span>
         )}
       </div>
@@ -131,7 +154,7 @@ export function DagNodeCard({
             {data.kind === 'cluster' && data.toolCount > 0 && (
               <button
                 type="button"
-                onClick={handleToggle}
+                onClick={handleToggleCluster}
                 className="font-mono-data mt-2 flex w-full items-center justify-center gap-1 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2 py-1 text-[10px] text-[var(--text-primary)] transition-colors hover:border-[var(--border-ink)] hover:bg-[var(--surface-box-hover)]"
               >
                 {data.expanded ? <CaretDown size={11} /> : <CaretRight size={11} />}
@@ -142,16 +165,19 @@ export function DagNodeCard({
                 </span>
               </button>
             )}
+
+            {data.kind === 'epoch' && data.turnCount && (
+              <button
+                type="button"
+                onClick={handleToggleEpoch}
+                className="font-mono-data mt-2 flex w-full items-center justify-center gap-1 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2 py-1 text-[10px] text-[var(--text-primary)] transition-colors hover:border-[var(--border-ink)] hover:bg-[var(--surface-box-hover)]"
+              >
+                <CaretRight size={11} />
+                <span>Expand {data.turnCount} turns</span>
+              </button>
+            )}
           </div>
         </div>
-      )}
-
-      {data.kind !== 'tool' && (
-        <Handle
-          type="source"
-          position={isLR ? Position.Right : Position.Bottom}
-          className="!h-1 !w-1 !border-0 !bg-transparent"
-        />
       )}
     </div>
   );

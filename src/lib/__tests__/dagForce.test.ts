@@ -1,54 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import type { Edge, Node } from '@xyflow/react';
-import { applyElasticDrag } from '../dagForce';
+import { stepForceSimulation, type ForceBody, type ForceLink } from '../dagForce';
 
-describe('applyElasticDrag', () => {
-  it('pulls 1-hop and 2-hop neighbors elastically without moving unrelated nodes', () => {
-    const nodes: Node[] = [
-      { id: 'a', position: { x: 100, y: 100 }, data: {} },
-      { id: 'b', position: { x: 200, y: 100 }, data: {} },
-      { id: 'c', position: { x: 300, y: 100 }, data: {} },
-      { id: 'solo', position: { x: 500, y: 500 }, data: {} },
-    ];
-    const edges: Edge[] = [
-      { id: 'e1', source: 'a', target: 'b' },
-      { id: 'e2', source: 'b', target: 'c' },
+describe('stepForceSimulation', () => {
+  it('pulls distant disconnected nodes inward via center gravity', () => {
+    const bodies: ForceBody[] = [
+      { id: 'a', x: 400, y: 0, vx: 0, vy: 0 },
+      { id: 'b', x: -400, y: 0, vx: 0, vy: 0 },
     ];
 
-    const next = applyElasticDrag(nodes, {
-      draggedId: 'a',
-      dx: 100,
-      dy: 0,
-      edges,
-      minDistance: 56,
-    });
+    for (let i = 0; i < 20; i++) {
+      stepForceSimulation(bodies, []);
+    }
 
-    const b = next.find((n) => n.id === 'b')!;
-    const c = next.find((n) => n.id === 'c')!;
-    const solo = next.find((n) => n.id === 'solo')!;
-
-    expect(b.position.x).toBeGreaterThan(200);
-    expect(c.position.x).toBeGreaterThan(300);
-    expect(b.position.x - 200).toBeGreaterThan(c.position.x - 300);
-    expect(solo.position).toEqual({ x: 500, y: 500 });
+    expect(bodies[0].x).toBeLessThan(350);
+    expect(bodies[1].x).toBeGreaterThan(-350);
   });
 
-  it('enforces minimum separation distance from dragged anchor', () => {
-    const nodes: Node[] = [
-      { id: 'a', position: { x: 100, y: 100 }, data: {} },
-      { id: 'b', position: { x: 120, y: 100 }, data: {} },
+  it('pulls connected nodes together with link springs and separates overlapping nodes via repulsion', () => {
+    const linked: ForceBody[] = [
+      { id: 'root', x: 0, y: 0, vx: 0, vy: 0, pinned: true },
+      { id: 'turn', x: 260, y: 0, vx: 0, vy: 0 },
     ];
-    const edges: Edge[] = [{ id: 'e1', source: 'a', target: 'b' }];
+    const links: ForceLink[] = [{ source: 'root', target: 'turn', restLength: 72 }];
 
-    const next = applyElasticDrag(nodes, {
-      draggedId: 'a',
-      dx: 10,
-      dy: 0,
-      edges,
-      minDistance: 60,
-    });
+    let speed = 1;
+    for (let i = 0; i < 120; i++) {
+      speed = stepForceSimulation(linked, links);
+    }
 
-    const b = next.find((n) => n.id === 'b')!;
-    expect(Math.hypot(b.position.x - 100, b.position.y - 100)).toBeGreaterThanOrEqual(59);
+    // Should settle close to restLength (72px) and auto-sleep
+    expect(Math.abs(linked[1].x)).toBeGreaterThan(45);
+    expect(Math.abs(linked[1].x)).toBeLessThan(120);
+    expect(speed).toBeLessThan(0.5);
+
+    const overlapping: ForceBody[] = [
+      { id: 'p1', x: 10, y: 10, vx: 0, vy: 0 },
+      { id: 'p2', x: 10, y: 10, vx: 0, vy: 0 },
+    ];
+    for (let i = 0; i < 15; i++) {
+      stepForceSimulation(overlapping, []);
+    }
+    expect(Math.hypot(overlapping[0].x - overlapping[1].x, overlapping[0].y - overlapping[1].y)).toBeGreaterThan(25);
   });
 });

@@ -1,69 +1,148 @@
-import type { Edge, Node } from '@xyflow/react';
+export interface ForceBody {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  pinned?: boolean;
+}
 
-export interface ElasticDragOptions {
-  draggedId: string;
-  dx: number;
-  dy: number;
-  edges: Edge[];
-  minDistance?: number;
+export interface ForceLink {
+  source: string;
+  target: string;
+  restLength: number;
+  strength?: number;
+}
+
+export interface ForceStepConfig {
+  gravity?: number;
+  repulsion?: number;
+  damping?: number;
+  maxVelocity?: number;
+  cellSize?: number;
 }
 
 /**
- * Obsidian-style elastic force-drag: pulls 1-hop (0.36x) and 2-hop (0.14x)
- * connected neighbors smoothly along with the dragged node while enforcing a
- * minimum separation distance so nodes never collapse onto each other.
+ * Single tick of an Obsidian-style continuous force-directed simulation:
+ * - Center gravity pulls all constellations gently toward (0, 0)
+ * - O(N) spatial-hash grid repulsion keeps nodes cleanly separated
+ * - Hooke's law link springs bind connected nodes at target rest lengths
+ * - Velocity damping settles the system to rest (returns maxSpeed for auto-sleep)
  */
-export function applyElasticDrag<T extends Node>(
-  nodes: T[],
-  options: ElasticDragOptions
-): T[] {
-  const { draggedId, dx, dy, edges, minDistance = 56 } = options;
-  if (dx === 0 && dy === 0) return nodes;
+export function stepForceSimulation(
+  bodies: ForceBody[],
+  links: ForceLink[],
+  config: ForceStepConfig = {}
+): number {
+  const gravity = config.gravity ?? 0.018;
+  const repulsion = config.repulsion ?? 1800;
+  const damping = config.damping ?? 0.82;
+  const maxVelocity = config.maxVelocity ?? 24;
+  const cellSize = config.cellSize ?? 140;
 
-  const adj = new Map<string, Set<string>>();
-  for (const edge of edges) {
-    if (!adj.has(edge.source)) adj.set(edge.source, new Set());
-    if (!adj.has(edge.target)) adj.set(edge.target, new Set());
-    adj.get(edge.source)!.add(edge.target);
-    adj.get(edge.target)!.add(edge.source);
+  if (bodies.length === 0) return 0;
+
+  const byId = new Map<string, ForceBody>();
+  const grid = new Map<string, ForceBody[]>();
+
+  for (const b of bodies) {
+    byId.set(b.id, b);
+    const cx = Math.floor(b.x / cellSize);
+    const cy = Math.floor(b.y / cellSize);
+    const key = `${cx},${cy}`;
+    let bucket = grid.get(key);
+    if (!bucket) {
+      bucket = [];
+      grid.set(key, bucket);
+    }
+    bucket.push(b);
   }
 
-  const hop1 = adj.get(draggedId) ?? new Set<string>();
-  const hop2 = new Set<string>();
-  for (const n1 of hop1) {
-    for (const n2 of adj.get(n1) ?? []) {
-      if (n2 !== draggedId && !hop1.has(n2)) {
-        hop2.add(n2);
+  // 1. Center gravity + local spatial-hash repulsion
+  for (const a of bodies) {
+    if (a.pinned) {
+      a.vx = 0;
+      a.vy = 0;
+      continue;
+    }
+
+    // Pull toward origin (0, 0) so constellations stay bound near each other
+    a.vx += -a.x * gravity;
+    a.vy += -a.y * gravity;
+
+    const cx = Math.floor(a.x / cellSize);
+    const cy = Math.floor(a.y / cellSize);
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oy = -1; oy <= 1; oy++) {
+        const neighbors = grid.get(`${cx + ox},${cy + oy}`);
+        if (!neighbors) continue;
+        for (const b of neighbors) {
+          if (a.id === b.id) continue;
+          let dx = a.x - b.x;
+          let dy = a.y - b.y;
+          let distSq = dx * dx + dy * dy;
+          if (distSq < 1) {
+            // Deterministic tiny jitter if two nodes spawn on exact same pixel
+            dx = a.id < b.id ? -1 : 1;
+            dy = a.id < b.id ? 0.5 : -0.5;
+            distSq = 1.25;
+          }
+          if (distSq > cellSize * cellSize) continue;
+          const dist = Math.sqrt(distSq);
+          const force = repulsion / distSq;
+          a.vx += (dx / dist) * force;
+          a.vy += (dy / dist) * force;
+        }
       }
     }
   }
 
-  if (hop1.size === 0 && hop2.size === 0) return nodes;
+  // 2. Hooke's law link springs
+  for (const link of links) {
+    const a = byId.get(link.source);
+    const b = byId.get(link.target);
+    if (!a || !b) continue;
 
-  const draggedNode = nodes.find((n) => n.id === draggedId);
-  const anchorX = draggedNode?.position.x ?? 0;
-  const anchorY = draggedNode?.position.y ?? 0;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dist = Math.hypot(dx, dy) || 0.001;
+    const displacement = dist - link.restLength;
+    const k = link.strength ?? 0.075;
+    const fx = (dx / dist) * displacement * k;
+    const fy = (dy / dist) * displacement * k;
 
-  return nodes.map((node) => {
-    const factor = hop1.has(node.id) ? 0.36 : hop2.has(node.id) ? 0.14 : 0;
-    if (factor === 0) return node;
+    if (!a.pinned) {
+      a.vx += fx;
+      a.vy += fy;
+    }
+    if (!b.pinned) {
+      b.vx -= fx;
+      b.vy -= fy;
+    }
+  }
 
-    let nx = node.position.x + dx * factor;
-    let ny = node.position.y + dy * factor;
+  // 3. Integrate velocity with damping and clamp
+  let maxSpeed = 0;
+  for (const b of bodies) {
+    if (b.pinned) {
+      b.vx = 0;
+      b.vy = 0;
+      continue;
+    }
+    b.vx *= damping;
+    b.vy *= damping;
 
-    // Preserve minimum separation from the dragged anchor
-    const vx = nx - anchorX;
-    const vy = ny - anchorY;
-    const dist = Math.hypot(vx, vy);
-    if (dist > 0 && dist < minDistance) {
-      const scale = minDistance / dist;
-      nx = anchorX + vx * scale;
-      ny = anchorY + vy * scale;
+    const speed = Math.hypot(b.vx, b.vy);
+    if (speed > maxVelocity) {
+      const scale = maxVelocity / speed;
+      b.vx *= scale;
+      b.vy *= scale;
     }
 
-    return {
-      ...node,
-      position: { x: Math.round(nx), y: Math.round(ny) },
-    };
-  });
+    b.x += b.vx;
+    b.y += b.vy;
+    maxSpeed = Math.max(maxSpeed, Math.hypot(b.vx, b.vy));
+  }
+
+  return maxSpeed;
 }

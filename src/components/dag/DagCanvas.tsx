@@ -11,15 +11,14 @@ import {
   type NodeProps,
   type OnNodeDrag,
 } from '@xyflow/react';
-import { ArrowCounterClockwise, ArrowsOut, FlowArrow } from '@phosphor-icons/react';
+import { ArrowCounterClockwise, ArrowsOut, Crosshair } from '@phosphor-icons/react';
 import type { Theme } from '../../hooks/useTheme';
 import {
   buildMultiSessionDag,
   type DagNodeData,
-  type LayoutDirection,
   type StatusFilter,
 } from '../../lib/dagBuilder';
-import { applyElasticDrag } from '../../lib/dagForce';
+import { stepForceSimulation, type ForceBody } from '../../lib/dagForce';
 import type { SessionSnapshot } from '../../types/telemetry';
 import { DagDetailDrawer } from './DagDetailDrawer';
 import { DagNodeCard, type ApogeeDagNode } from './DagNodes';
@@ -33,6 +32,7 @@ interface DagCanvasProps {
 }
 
 const STATUS_OPTIONS: StatusFilter[] = ['all', 'running', 'done', 'failed'];
+const SLEEP_THRESHOLD = 0.14;
 
 function DagCanvasInner({
   sessions,
@@ -42,15 +42,16 @@ function DagCanvasInner({
   onSelectSession,
 }: DagCanvasProps) {
   const { fitView } = useReactFlow();
-  const [direction, setDirection] = useState<LayoutDirection>('TB');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [toolQuery, setToolQuery] = useState('');
   const [expandedClusters, setExpandedClusters] = useState<Set<string>>(() => new Set());
+  const [expandedEpochs, setExpandedEpochs] = useState<Set<string>>(() => new Set());
   const [selectedNode, setSelectedNode] = useState<DagNodeData | null>(null);
   const [hoveredSessionId, setHoveredSessionId] = useState<string | null>(null);
 
-  const pinnedPositions = useRef<Map<string, { x: number; y: number }>>(new Map());
-  const lastDragPos = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const bodiesRef = useRef<Map<string, ForceBody>>(new Map());
+  const rafRef = useRef<number | null>(null);
+  const draggingIdRef = useRef<string | null>(null);
 
   const toggleCluster = useCallback((clusterId: string) => {
     setExpandedClusters((prev) => {
@@ -61,75 +62,162 @@ function DagCanvasInner({
     });
   }, []);
 
+  const toggleEpoch = useCallback((epochId: string) => {
+    setExpandedEpochs((prev) => {
+      const next = new Set(prev);
+      if (next.has(epochId)) next.delete(epochId);
+      else next.add(epochId);
+      return next;
+    });
+  }, []);
+
   const layoutResult = useMemo(
     () =>
       buildMultiSessionDag({
         sessions,
         focusedSessionId,
         expandedClusters,
-        direction,
+        expandedEpochs,
         statusFilter,
         toolQuery,
       }),
-    [sessions, focusedSessionId, expandedClusters, direction, statusFilter, toolQuery]
+    [sessions, focusedSessionId, expandedClusters, expandedEpochs, statusFilter, toolQuery]
   );
+
+  const linksRef = useRef(layoutResult.links);
+  linksRef.current = layoutResult.links;
 
   const [nodes, setNodes, onNodesChange] = useNodesState<ApogeeDagNode>(
     layoutResult.nodes as ApogeeDagNode[]
   );
 
-  // Sync incoming live updates while preserving user-dragged positions
+  const wakePhysics = useCallback(() => {
+    if (rafRef.current !== null) return;
+
+    const tick = () => {
+      const bodies = Array.from(bodiesRef.current.values());
+      const maxSpeed = stepForceSimulation(bodies, linksRef.current);
+
+      setNodes((prev) =>
+        prev.map((node) => {
+          const body = bodiesRef.current.get(node.id);
+          if (!body) return node;
+          return {
+            ...node,
+            position: { x: Math.round(body.x), y: Math.round(body.y) },
+          };
+        })
+      );
+
+      if (draggingIdRef.current !== null || maxSpeed > SLEEP_THRESHOLD) {
+        rafRef.current = requestAnimationFrame(tick);
+      } else {
+        rafRef.current = null;
+      }
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+  }, [setNodes]);
+
+  // Sync physics bodies whenever graph topology changes & warm up gently
   useEffect(() => {
+    const nextBodies = new Map<string, ForceBody>();
+    for (const node of layoutResult.nodes) {
+      const existing = bodiesRef.current.get(node.id);
+      if (existing) {
+        nextBodies.set(node.id, existing);
+      } else {
+        nextBodies.set(node.id, {
+          id: node.id,
+          x: node.position.x,
+          y: node.position.y,
+          vx: 0,
+          vy: 0,
+        });
+      }
+    }
+    bodiesRef.current = nextBodies;
+
     setNodes(
       (layoutResult.nodes as ApogeeDagNode[]).map((node) => {
-        const pinned = pinnedPositions.current.get(node.id);
-        return pinned ? { ...node, position: pinned } : node;
+        const b = nextBodies.get(node.id)!;
+        return { ...node, position: { x: Math.round(b.x), y: Math.round(b.y) } };
       })
     );
-  }, [layoutResult.nodes, setNodes]);
 
-  const handleNodeDragStart: OnNodeDrag<ApogeeDagNode> = useCallback((_, node) => {
-    lastDragPos.current.set(node.id, { ...node.position });
+    wakePhysics();
+  }, [layoutResult.nodes, setNodes, wakePhysics]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
   }, []);
 
-  const handleNodeDrag: OnNodeDrag<ApogeeDagNode> = useCallback(
-    (_, dragged) => {
-      const prev = lastDragPos.current.get(dragged.id) ?? dragged.position;
-      const dx = dragged.position.x - prev.x;
-      const dy = dragged.position.y - prev.y;
-      lastDragPos.current.set(dragged.id, { ...dragged.position });
-      pinnedPositions.current.set(dragged.id, { ...dragged.position });
-
-      if (dx === 0 && dy === 0) return;
-
-      setNodes((curr) => {
-        const relaxed = applyElasticDrag(curr, {
-          draggedId: dragged.id,
-          dx,
-          dy,
-          edges: layoutResult.edges,
-          minDistance: 56,
-        });
-        for (const n of relaxed) {
-          pinnedPositions.current.set(n.id, n.position);
-        }
-        return relaxed;
-      });
+  const handleNodeDragStart: OnNodeDrag<ApogeeDagNode> = useCallback(
+    (_, node) => {
+      draggingIdRef.current = node.id;
+      const body = bodiesRef.current.get(node.id);
+      if (body) {
+        body.pinned = true;
+        body.x = node.position.x;
+        body.y = node.position.y;
+        body.vx = 0;
+        body.vy = 0;
+      }
+      wakePhysics();
     },
-    [layoutResult.edges, setNodes]
+    [wakePhysics]
   );
 
-  const handleNodeDragStop: OnNodeDrag<ApogeeDagNode> = useCallback((_, node) => {
-    pinnedPositions.current.set(node.id, { ...node.position });
-  }, []);
+  const handleNodeDrag: OnNodeDrag<ApogeeDagNode> = useCallback(
+    (_, node) => {
+      const body = bodiesRef.current.get(node.id);
+      if (body) {
+        body.pinned = true;
+        body.x = node.position.x;
+        body.y = node.position.y;
+        body.vx = 0;
+        body.vy = 0;
+      }
+      wakePhysics();
+    },
+    [wakePhysics]
+  );
+
+  const handleNodeDragStop: OnNodeDrag<ApogeeDagNode> = useCallback(
+    (_, node) => {
+      draggingIdRef.current = null;
+      const body = bodiesRef.current.get(node.id);
+      if (body) {
+        body.pinned = false;
+        body.x = node.position.x;
+        body.y = node.position.y;
+      }
+      wakePhysics();
+    },
+    [wakePhysics]
+  );
 
   const handleResetLayout = () => {
-    pinnedPositions.current.clear();
-    setNodes(layoutResult.nodes as ApogeeDagNode[]);
-    void fitView({ duration: 320, padding: 0.25 });
+    bodiesRef.current.clear();
+    for (const node of layoutResult.nodes) {
+      bodiesRef.current.set(node.id, {
+        id: node.id,
+        x: node.position.x,
+        y: node.position.y,
+        vx: 0,
+        vy: 0,
+      });
+    }
+    wakePhysics();
+    void fitView({ duration: 360, padding: 0.25 });
   };
 
-  // Smoothly pan/zoom to the focused session when clicked in the sidebar
+  // Smoothly pan/zoom to focused session when clicked in sidebar
   useEffect(() => {
     if (!focusedSessionId) return;
     const sessionNodeIds = layoutResult.nodes
@@ -169,10 +257,11 @@ function DagCanvasInner({
             hoveredSessionId !== null && props.data.sessionId !== hoveredSessionId
           }
           onToggleCluster={toggleCluster}
+          onToggleEpoch={toggleEpoch}
         />
       ),
     }),
-    [hoveredSessionId, toggleCluster]
+    [hoveredSessionId, toggleCluster, toggleEpoch]
   );
 
   const handleNodeClick: NodeMouseHandler<ApogeeDagNode> = useCallback(
@@ -236,11 +325,20 @@ function DagCanvasInner({
             </span>
             <button
               type="button"
+              onClick={() => void fitView({ duration: 360, padding: 0.25 })}
+              className="font-mono-data flex items-center gap-1 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-ink)]"
+            >
+              <Crosshair size={12} />
+              <span>re-center</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleResetLayout}
               className="font-mono-data flex items-center gap-1 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-ink)]"
             >
               <ArrowCounterClockwise size={12} />
-              <span>reset layout</span>
+              <span>reset physics</span>
             </button>
 
             <button
@@ -250,18 +348,6 @@ function DagCanvasInner({
             >
               <ArrowsOut size={12} />
               <span>{allExpanded ? 'collapse tools' : 'expand tools'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                pinnedPositions.current.clear();
-                setDirection((d) => (d === 'TB' ? 'LR' : 'TB'));
-              }}
-              className="font-mono-data flex items-center gap-1 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-ink)]"
-            >
-              <FlowArrow size={12} />
-              <span>layout: {direction}</span>
             </button>
           </div>
         </div>
@@ -301,6 +387,10 @@ function DagCanvasInner({
             <span className="flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-[var(--node-cluster)]" />
               Turn
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full border-2 border-[var(--node-cluster)] bg-[var(--surface-tile)]" />
+              Batch
             </span>
             <span className="flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-[var(--node-tool)]" />
