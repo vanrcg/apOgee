@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ChartBar,
   GitBranch,
@@ -8,7 +8,7 @@ import {
   Sun,
 } from '@phosphor-icons/react';
 import { DagCanvas } from '../components/dag/DagCanvas';
-import { LiveStepRow } from '../components/LiveStepRow';
+import { ForensicInspector } from '../components/inspector/ForensicInspector';
 import { OrbitalApexGlyph } from '../components/OrbitalApexGlyph';
 import { StatusDot } from '../components/StatusDot';
 import { useLiveSessions } from '../hooks/useLiveSessions';
@@ -33,12 +33,6 @@ export function MainWindow() {
     setFocusedStepIndex(stepIndex);
     setActiveView('inspector');
   };
-
-  useEffect(() => {
-    if (activeView !== 'inspector' || focusedStepIndex === null) return;
-    const el = document.getElementById(`step-row-${focusedStepIndex}`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [activeView, focusedStepIndex]);
 
   return (
     <div className="flex h-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -179,39 +173,23 @@ export function MainWindow() {
                 setFocusedStepIndex(null);
               }}
             />
+          ) : activeView === 'inspector' ? (
+            <ForensicInspector
+              session={selectedSession}
+              focusedStepIndex={focusedStepIndex}
+            />
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface-tile)]/95">
-              <div className="font-mono-data flex items-center justify-between border-b border-[var(--border-grid)] px-4 py-2 text-xs">
-                <span className="flex items-center gap-2">
-                  <StatusDot status={selectedSession.status} />
-                  <span>{selectedSession.id}</span>
-                  {selectedSession.model && (
-                    <span className="text-[var(--text-muted)]">
-                      · {selectedSession.model}
-                    </span>
-                  )}
-                </span>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  {selectedSession.totalTokens.inputTokens} in ·{' '}
-                  {selectedSession.totalTokens.cacheReadTokens} cache ·{' '}
-                  {selectedSession.totalTokens.outputTokens} out ·{' '}
-                  {selectedSession.subagentEdges.length} sub
-                </span>
-              </div>
-              <div className="flex-1 overflow-y-auto">
-                {[...selectedSession.steps].reverse().map((step) => (
-                  <div
-                    key={`${selectedSession.id}-${step.stepIndex}`}
-                    id={`step-row-${step.stepIndex}`}
-                    className={
-                      focusedStepIndex === step.stepIndex
-                        ? 'bg-[var(--surface-box)] ring-1 ring-inset ring-[var(--border-strong)]'
-                        : undefined
-                    }
-                  >
-                    <LiveStepRow sessionId={selectedSession.id} step={step} />
-                  </div>
-                ))}
+            <div className="flex flex-1 items-center justify-center p-8">
+              <div className="w-full max-w-lg rounded border border-[var(--border-ink)] bg-[var(--surface-tile)] p-6">
+                <div className="font-mono-data flex items-center justify-between border-b border-[var(--border-grid)] pb-3 text-xs">
+                  <span>{NAV_ITEMS.find((i) => i.id === activeView)?.label}</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    phase 4 telemetry
+                  </span>
+                </div>
+                <p className="mt-4 text-sm leading-relaxed text-[var(--text-secondary)]">
+                  Latency waterfall and token/cost telemetry views arrive in Phase 4.
+                </p>
               </div>
             </div>
           )}
