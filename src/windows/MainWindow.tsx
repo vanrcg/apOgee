@@ -7,7 +7,10 @@ import {
   Pulse,
   Sun,
 } from '@phosphor-icons/react';
+import { LiveStepRow } from '../components/LiveStepRow';
 import { OrbitalApexGlyph } from '../components/OrbitalApexGlyph';
+import { StatusDot } from '../components/StatusDot';
+import { useLiveSessions } from '../hooks/useLiveSessions';
 import { useTheme } from '../hooks/useTheme';
 
 type ViewId = 'dag' | 'inspector' | 'waterfall' | 'tokens';
@@ -21,14 +24,18 @@ const NAV_ITEMS: Array<{ id: ViewId; label: string; icon: typeof GitBranch }> = 
 
 export function MainWindow() {
   const { theme, toggleTheme } = useTheme();
-  const [activeView, setActiveView] = useState<ViewId>('dag');
+  const [activeView, setActiveView] = useState<ViewId>('inspector');
+  const { sessions, selectedSession, setSelectedId } = useLiveSessions();
 
   return (
     <div className="flex h-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-grid)] bg-[var(--surface-tile)] px-4">
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-2 select-none">
-            <OrbitalApexGlyph size={20} />
+            <OrbitalApexGlyph
+              size={20}
+              active={sessions.some((s) => s.status === 'running')}
+            />
             <span className="font-heading text-sm font-bold tracking-tight">
               // apOgee
             </span>
@@ -58,8 +65,12 @@ export function MainWindow() {
 
         <div className="flex items-center gap-3">
           <div className="font-mono-data flex items-center gap-2 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-done)]" />
-            <span>watcher: standby</span>
+            <StatusDot status={sessions.length > 0 ? 'running' : 'done'} />
+            <span>
+              {sessions.length > 0
+                ? `live: ${sessions.length} session${sessions.length > 1 ? 's' : ''}`
+                : 'watcher: live'}
+            </span>
           </div>
 
           <button
@@ -73,25 +84,107 @@ export function MainWindow() {
         </div>
       </header>
 
-      <main className="bg-dot-grid flex flex-1 items-center justify-center p-8">
-        <div className="w-full max-w-lg rounded border border-[var(--border-ink)] bg-[var(--surface-tile)] p-6">
-          <div className="flex items-center justify-between border-b border-[var(--border-grid)] pb-3">
-            <span className="font-mono-data text-xs font-medium text-[var(--text-primary)]">
-              {NAV_ITEMS.find((item) => item.id === activeView)?.label}
-            </span>
-            <span className="font-mono-data text-[11px] text-[var(--text-muted)]">
-              phase-0 scaffold
-            </span>
+      <div className="flex min-h-0 flex-1">
+        <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border-grid)] bg-[var(--surface-tile)]">
+          <div className="font-mono-data border-b border-[var(--border-grid)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
+            // live sessions ({sessions.length})
           </div>
-          <p className="mt-4 text-sm leading-relaxed text-[var(--text-secondary)]">
-            No active AGY sessions indexed yet. Phase 1 wires the Rust JSONL watcher across{' '}
-            <code className="font-mono-data rounded bg-[var(--surface-box)] px-1.5 py-0.5 text-xs text-[var(--text-primary)]">
-              ~/.gemini/*/brain
-            </code>{' '}
-            into this live telemetry surface.
-          </p>
-        </div>
-      </main>
+          <div className="flex-1 overflow-y-auto">
+            {sessions.length === 0 ? (
+              <p className="p-3 text-xs leading-relaxed text-[var(--text-muted)]">
+                Listening to{' '}
+                <code className="font-mono-data text-[var(--text-secondary)]">
+                  ~/.gemini/*/brain
+                </code>
+                . Trigger any AGY turn to stream live telemetry here.
+              </p>
+            ) : (
+              sessions.map((session) => {
+                const isSelected = selectedSession?.id === session.id;
+                return (
+                  <button
+                    key={session.id}
+                    type="button"
+                    onClick={() => setSelectedId(session.id)}
+                    className={`flex w-full flex-col gap-1 border-b border-[var(--border-grid)] px-3 py-2.5 text-left transition-colors ${
+                      isSelected
+                        ? 'bg-[var(--surface-box)]'
+                        : 'hover:bg-[var(--surface-box)]/60'
+                    }`}
+                  >
+                    <div className="font-mono-data flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-2 font-medium">
+                        <StatusDot status={session.status} />
+                        {session.id.slice(0, 8)}
+                      </span>
+                      <span className="text-[10px] uppercase text-[var(--text-muted)]">
+                        {session.surface}
+                      </span>
+                    </div>
+                    <div className="font-mono-data flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                      <span className="truncate">
+                        {session.activeTool ?? session.status}
+                      </span>
+                      <span>{session.steps.length} steps</span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
+
+        <main className="bg-dot-grid flex min-w-0 flex-1 flex-col overflow-hidden">
+          {!selectedSession ? (
+            <div className="flex flex-1 items-center justify-center p-8">
+              <div className="w-full max-w-lg rounded border border-[var(--border-ink)] bg-[var(--surface-tile)] p-6">
+                <div className="font-mono-data flex items-center justify-between border-b border-[var(--border-grid)] pb-3 text-xs">
+                  <span>{NAV_ITEMS.find((i) => i.id === activeView)?.label}</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    watcher active
+                  </span>
+                </div>
+                <p className="mt-4 text-sm leading-relaxed text-[var(--text-secondary)]">
+                  No live AGY activity captured since launch. Send a prompt in{' '}
+                  <code className="font-mono-data rounded bg-[var(--surface-box)] px-1.5 py-0.5 text-xs">
+                    agy
+                  </code>{' '}
+                  CLI, IDE, or App to stream turns, tools, and tokens in real time.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface-tile)]/95">
+              <div className="font-mono-data flex items-center justify-between border-b border-[var(--border-grid)] px-4 py-2 text-xs">
+                <span className="flex items-center gap-2">
+                  <StatusDot status={selectedSession.status} />
+                  <span>{selectedSession.id}</span>
+                  {selectedSession.model && (
+                    <span className="text-[var(--text-muted)]">
+                      · {selectedSession.model}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {selectedSession.totalTokens.inputTokens} in ·{' '}
+                  {selectedSession.totalTokens.cacheReadTokens} cache ·{' '}
+                  {selectedSession.totalTokens.outputTokens} out ·{' '}
+                  {selectedSession.subagentEdges.length} sub
+                </span>
+              </div>
+              <div className="flex-1 overflow-y-auto">
+                {[...selectedSession.steps].reverse().map((step) => (
+                  <LiveStepRow
+                    key={`${selectedSession.id}-${step.stepIndex}`}
+                    sessionId={selectedSession.id}
+                    step={step}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
