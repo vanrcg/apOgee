@@ -11,10 +11,11 @@ use std::process::Command;
 use chrono::Utc;
 use serde_json::Value;
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, LogicalSize, Manager, Size, State,
+    AppHandle, Emitter, LogicalSize, Manager, Size, State, WindowEvent,
 };
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::model::{HookEvent, HookPreview, HudState, SessionSnapshot};
@@ -149,17 +150,41 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    let autostart_item = CheckMenuItem::with_id(
+        app,
+        "autostart",
+        "Start with Windows",
+        true,
+        autostart_enabled,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit // apOgee", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open_item, &toggle_hud_item, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&open_item, &toggle_hud_item, &autostart_item, &quit_item],
+    )?;
 
+    let autostart_handle = autostart_item.clone();
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
         .tooltip("// apOgee — AGY Agent Visualizer")
-        .on_menu_event(|app, event| match event.id.as_ref() {
+        .on_menu_event(move |app, event| match event.id.as_ref() {
             "open" => {
                 let _ = open_main_window(app.clone());
             }
             "toggle_hud" => toggle_hud_window(app),
+            "autostart" => {
+                let manager = app.autolaunch();
+                let currently_enabled = manager.is_enabled().unwrap_or(false);
+                if currently_enabled {
+                    let _ = manager.disable();
+                    let _ = autostart_handle.set_checked(false);
+                } else {
+                    let _ = manager.enable();
+                    let _ = autostart_handle.set_checked(true);
+                }
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -188,6 +213,10 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(store.clone())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -197,6 +226,14 @@ pub fn run() {
                 })
                 .build(),
         )
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             open_main_window,
             set_hud_expanded,
