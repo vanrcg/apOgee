@@ -57,8 +57,21 @@ export interface HudState {
   surface: Surface | null;
   status: SessionStatus;
   activeTool: string | null;
+  model: string | null;
+  totalTokens: TokenUsage;
   subagentCount: number;
   liveSessionCount: number;
   elapsedSecs: number;
   hasError: boolean;
+  hookConnected: boolean;
+  hookEventsCount: number;
+}
+
+export interface HookPreview {
+  installed: boolean;
+  port: number;
+  settingsPath: string;
+  hookScriptPath: string;
+  beforeJson: string;
+  afterJson: string;
 }

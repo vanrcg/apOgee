@@ -8,11 +8,13 @@ import {
   Sun,
 } from '@phosphor-icons/react';
 import { DagCanvas } from '../components/dag/DagCanvas';
+import { HookBridgeModal } from '../components/hooks/HookBridgeModal';
 import { ForensicInspector } from '../components/inspector/ForensicInspector';
 import { OrbitalApexGlyph } from '../components/OrbitalApexGlyph';
 import { StatusDot } from '../components/StatusDot';
 import { TokenTelemetryView } from '../components/telemetry/TokenTelemetryView';
 import { WaterfallView } from '../components/telemetry/WaterfallView';
+import { useHudState } from '../hooks/useHudState';
 import { useLiveSessions } from '../hooks/useLiveSessions';
 import { useTheme } from '../hooks/useTheme';
 
@@ -29,7 +31,9 @@ export function MainWindow() {
   const { theme, toggleTheme } = useTheme();
   const [activeView, setActiveView] = useState<ViewId>('dag');
   const [focusedStepIndex, setFocusedStepIndex] = useState<number | null>(null);
+  const [hookModalOpen, setHookModalOpen] = useState(false);
   const { sessions, selectedSession, setSelectedId } = useLiveSessions();
+  const hud = useHudState();
 
   const handleInspectStep = (stepIndex: number) => {
     setFocusedStepIndex(stepIndex);
@@ -72,7 +76,18 @@ export function MainWindow() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setHookModalOpen(true)}
+            className="font-mono-data flex items-center gap-1.5 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-ink)]"
+          >
+            <StatusDot status={hud.hookConnected ? 'done' : 'idle'} />
+            <span>
+              hook: {hud.hookConnected ? `live (${hud.hookEventsCount})` : 'off'}
+            </span>
+          </button>
+
           <div className="font-mono-data flex items-center gap-2 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
             <StatusDot status={sessions.length > 0 ? 'running' : 'done'} />
             <span>
@@ -199,6 +214,12 @@ export function MainWindow() {
           )}
         </main>
       </div>
+
+      <HookBridgeModal
+        open={hookModalOpen}
+        hud={hud}
+        onClose={() => setHookModalOpen(false)}
+      />
     </div>
   );
 }

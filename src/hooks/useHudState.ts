@@ -8,10 +8,14 @@ const INITIAL_HUD: HudState = {
   surface: null,
   status: 'idle',
   activeTool: null,
+  model: null,
+  totalTokens: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
   subagentCount: 0,
   liveSessionCount: 0,
   elapsedSecs: 0,
   hasError: false,
+  hookConnected: false,
+  hookEventsCount: 0,
 };
 
 export function useHudState(): HudState {
