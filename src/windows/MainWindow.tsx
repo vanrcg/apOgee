@@ -14,6 +14,7 @@ import {
 import { DagCanvas } from '../components/dag/DagCanvas';
 import { HookBridgeModal } from '../components/hooks/HookBridgeModal';
 import { ForensicInspector } from '../components/inspector/ForensicInspector';
+import { OpeningSequence } from '../components/OpeningSequence';
 import { OrbitalApexGlyph } from '../components/OrbitalApexGlyph';
 import { StatusDot } from '../components/StatusDot';
 import { TokenTelemetryView } from '../components/telemetry/TokenTelemetryView';
@@ -36,6 +37,7 @@ const NAV_ITEMS: Array<{ id: ViewId; label: string; icon: typeof GitBranch }> = 
 export function MainWindow() {
   const { theme, toggleTheme } = useTheme();
   const [activeView, setActiveView] = useState<ViewId>('dag');
+  const [showIntro, setShowIntro] = useState(true);
   const [focusedStepIndex, setFocusedStepIndex] = useState<number | null>(null);
   const [hookModalOpen, setHookModalOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -340,6 +342,8 @@ export function MainWindow() {
         hud={hud}
         onClose={() => setHookModalOpen(false)}
       />
+
+      {showIntro && <OpeningSequence onComplete={() => setShowIntro(false)} />}
     </div>
   );
 }
