@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --font-heading: 'Plus Jakarta Sans', 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* vanrcg.tech Crisp Swiss-Mono Architectural Light Palette */
+  --bg-primary: #F8FAFC;
+  --bg-canvas: #F8FAFC;
+  --surface-tile: #FFFFFF;
+  --surface-box: #F1F5F9;
+  --surface-box-hover: #E2E8F0;
+  --text-primary: #0F172A;
+  --text-secondary: #334155;
+  --text-muted: #64748B;
+  --border-grid: #E2E8F0;
+  --border-ink: #CBD5E1;
+  --border-strong: #0F172A;
+  --dot-base: rgba(15, 23, 42, 0.14);
+  --dot-active: rgba(15, 23, 42, 0.62);
+  --selection-bg: #0F172A;
+  --selection-text: #FFFFFF;
+
+  /* Surgical Restraint Telemetry Tokens */
+  --status-running: #0F172A;
+  --status-done: #059669;
+  --status-waiting: #D97706;
+  --status-failed: #DC2626;
+  --diff-add-bg: rgba(5, 150, 105, 0.08);
+  --diff-add-ink: #047857;
+  --diff-del-bg: rgba(220, 38, 38, 0.08);
+  --diff-del-ink: #B91C1C;
+
+  /* Motion */
+  --ease-blueprint: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-primary: #09090B;
+  --bg-canvas: #09090B;
+  --surface-tile: #111113;
+  --surface-box: #18181B;
+  --surface-box-hover: #27272A;
+  --text-primary: #FAFAFA;
+  --text-secondary: #D4D4D8;
+  --text-muted: #A1A1AA;
+  --border-grid: #27272A;
+  --border-ink: #3F3F46;
+  --border-strong: #FAFAFA;
+  --dot-base: rgba(250, 250, 250, 0.11);
+  --dot-active: rgba(250, 250, 250, 0.65);
+  --selection-bg: #FAFAFA;
+  --selection-text: #09090B;
+
+  /* Surgical Restraint Telemetry Tokens (Dark) */
+  --status-running: #FAFAFA;
+  --status-done: #34D399;
+  --status-waiting: #FBBF24;
+  --status-failed: #F87171;
+  --diff-add-bg: rgba(52, 211, 153, 0.10);
+  --diff-add-ink: #6EE7B7;
+  --diff-del-bg: rgba(248, 113, 113, 0.10);
+  --diff-del-ink: #FCA5A5;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 140ms ease-out, color 140ms ease-out;
+  }
+
+  html[data-window="hud"],
+  html[data-window="hud"] body,
+  html[data-window="hud"] #root {
+    background-color: transparent;
+    overflow: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-heading);
+  }
+
+  ::selection {
+    background-color: var(--selection-bg);
+    color: var(--selection-text);
+  }
+
+  :focus-visible {
+    outline: 1.5px solid var(--border-strong);
+    outline-offset: 2px;
+  }
+}
+
+.font-heading {
+  font-family: var(--font-heading);
+}
+
+.font-mono-data {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-dot-grid {
+  background-image: radial-gradient(var(--dot-base) 1.25px, transparent 1.25px);
+  background-size: 24px 24px;
+}
+
+@keyframes apexPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.animate-apex-pulse {
+  animation: apexPulse 1.8s var(--ease-editorial) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-apex-pulse {
+    animation: none;
+  }
+}
