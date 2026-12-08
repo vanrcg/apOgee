@@ -1,0 +1,30 @@
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+*.local
+
+# Rust / Cargo / Tauri
+target/
+src-tauri/target/
+src-tauri/gen/
+**/*.rs.bk
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Logs & Temp
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.playwright-mcp/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.swp
