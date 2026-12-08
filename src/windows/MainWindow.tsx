@@ -11,6 +11,8 @@ import { DagCanvas } from '../components/dag/DagCanvas';
 import { ForensicInspector } from '../components/inspector/ForensicInspector';
 import { OrbitalApexGlyph } from '../components/OrbitalApexGlyph';
 import { StatusDot } from '../components/StatusDot';
+import { TokenTelemetryView } from '../components/telemetry/TokenTelemetryView';
+import { WaterfallView } from '../components/telemetry/WaterfallView';
 import { useLiveSessions } from '../hooks/useLiveSessions';
 import { useTheme } from '../hooks/useTheme';
 
@@ -178,20 +180,22 @@ export function MainWindow() {
               session={selectedSession}
               focusedStepIndex={focusedStepIndex}
             />
+          ) : activeView === 'waterfall' ? (
+            <WaterfallView
+              session={selectedSession}
+              allSessions={sessions}
+              onInspectStep={handleInspectStep}
+              onSelectSession={(id) => {
+                setSelectedId(id);
+                setFocusedStepIndex(null);
+              }}
+            />
           ) : (
-            <div className="flex flex-1 items-center justify-center p-8">
-              <div className="w-full max-w-lg rounded border border-[var(--border-ink)] bg-[var(--surface-tile)] p-6">
-                <div className="font-mono-data flex items-center justify-between border-b border-[var(--border-grid)] pb-3 text-xs">
-                  <span>{NAV_ITEMS.find((i) => i.id === activeView)?.label}</span>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    phase 4 telemetry
-                  </span>
-                </div>
-                <p className="mt-4 text-sm leading-relaxed text-[var(--text-secondary)]">
-                  Latency waterfall and token/cost telemetry views arrive in Phase 4.
-                </p>
-              </div>
-            </div>
+            <TokenTelemetryView
+              session={selectedSession}
+              allSessions={sessions}
+              onInspectStep={handleInspectStep}
+            />
           )}
         </main>
       </div>
