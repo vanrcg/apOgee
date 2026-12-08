@@ -21,10 +21,10 @@ import { useTheme } from '../hooks/useTheme';
 type ViewId = 'dag' | 'inspector' | 'waterfall' | 'tokens';
 
 const NAV_ITEMS: Array<{ id: ViewId; label: string; icon: typeof GitBranch }> = [
-  { id: 'dag', label: '// dag', icon: GitBranch },
-  { id: 'inspector', label: '// inspector', icon: MagnifyingGlass },
-  { id: 'waterfall', label: '// waterfall', icon: Pulse },
-  { id: 'tokens', label: '// tokens', icon: ChartBar },
+  { id: 'dag', label: 'DAG', icon: GitBranch },
+  { id: 'inspector', label: 'Inspector', icon: MagnifyingGlass },
+  { id: 'waterfall', label: 'Waterfall', icon: Pulse },
+  { id: 'tokens', label: 'Tokens', icon: ChartBar },
 ];
 
 export function MainWindow() {
@@ -111,7 +111,7 @@ export function MainWindow() {
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border-grid)] bg-[var(--surface-tile)]">
           <div className="font-mono-data border-b border-[var(--border-grid)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
-            // live sessions ({sessions.length})
+            Live Sessions ({sessions.length})
           </div>
           <div className="flex-1 overflow-y-auto">
             {sessions.length === 0 ? (
@@ -182,8 +182,9 @@ export function MainWindow() {
             </div>
           ) : activeView === 'dag' ? (
             <DagCanvas
-              session={selectedSession}
-              allSessions={sessions}
+              sessions={sessions}
+              focusedSessionId={selectedSession.id}
+              theme={theme}
               onInspectStep={handleInspectStep}
               onSelectSession={(id) => {
                 setSelectedId(id);

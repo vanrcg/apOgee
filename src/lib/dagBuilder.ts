@@ -14,6 +14,7 @@ export type DagNodeKind = 'root' | 'cluster' | 'tool' | 'subagent';
 
 export interface DagNodeData extends Record<string, unknown> {
   kind: DagNodeKind;
+  sessionId: string;
   label: string;
   subtitle: string;
   status: SessionStatus;
@@ -21,6 +22,8 @@ export interface DagNodeData extends Record<string, unknown> {
   durationMs: number | null;
   tokens: TokenUsage | null;
   toolCount: number;
+  direction: LayoutDirection;
+  isFocusedSession?: boolean;
   expanded?: boolean;
   clusterId?: string;
   toolName?: string;
@@ -30,9 +33,9 @@ export interface DagNodeData extends Record<string, unknown> {
   role?: string | null;
 }
 
-export interface BuildDagOptions {
-  session: SessionSnapshot;
-  allSessions: SessionSnapshot[];
+export interface BuildMultiSessionDagOptions {
+  sessions: SessionSnapshot[];
+  focusedSessionId: string | null;
   expandedClusters: Set<string>;
   direction: LayoutDirection;
   statusFilter: StatusFilter;
@@ -48,14 +51,19 @@ interface TurnCluster {
   status: SessionStatus;
   durationMs: number | null;
   tokens: TokenUsage;
-  tools: Array<{ stepIndex: number; status: SessionStatus; call: ToolCall; durationMs: number | null }>;
+  tools: Array<{
+    stepIndex: number;
+    status: SessionStatus;
+    call: ToolCall;
+    durationMs: number | null;
+  }>;
 }
 
 const NODE_SIZES: Record<DagNodeKind, { width: number; height: number }> = {
-  root: { width: 248, height: 78 },
-  cluster: { width: 236, height: 74 },
-  tool: { width: 206, height: 56 },
-  subagent: { width: 236, height: 78 },
+  root: { width: 52, height: 52 },
+  cluster: { width: 44, height: 44 },
+  tool: { width: 36, height: 36 },
+  subagent: { width: 46, height: 46 },
 };
 
 function stepToStatus(step: StepEvent): SessionStatus {
@@ -65,7 +73,7 @@ function stepToStatus(step: StepEvent): SessionStatus {
   return 'done';
 }
 
-function groupIntoClusters(steps: StepEvent[]): TurnCluster[] {
+function groupIntoClusters(sessionId: string, steps: StepEvent[]): TurnCluster[] {
   const clusters: TurnCluster[] = [];
   let current: TurnCluster | null = null;
 
@@ -79,11 +87,11 @@ function groupIntoClusters(steps: StepEvent[]): TurnCluster[] {
       const turnNumber = clusters.length + 1;
       const preview = step.content?.trim().slice(0, 34);
       current = {
-        id: `cluster-${turnNumber}`,
+        id: `cluster-${sessionId}-${turnNumber}`,
         turnNumber,
         stepIndex: step.stepIndex,
         stepIndices: new Set([step.stepIndex]),
-        label: preview ? `turn ${turnNumber} · ${preview}` : `turn ${turnNumber}`,
+        label: preview ? `Turn ${turnNumber} · ${preview}` : `Turn ${turnNumber}`,
         status: stepToStatus(step),
         durationMs: step.durationMs,
         tokens: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
@@ -119,168 +127,274 @@ function groupIntoClusters(steps: StepEvent[]): TurnCluster[] {
   return clusters;
 }
 
-export function buildSessionDag(options: BuildDagOptions): {
+export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
   nodes: Node<DagNodeData>[];
   edges: Edge[];
   clusterIds: string[];
 } {
-  const { session, allSessions, expandedClusters, direction, statusFilter, toolQuery } =
-    options;
+  const {
+    sessions,
+    focusedSessionId,
+    expandedClusters,
+    direction,
+    statusFilter,
+    toolQuery,
+  } = options;
   const query = toolQuery.trim().toLowerCase();
-  const liveById = new Map(allSessions.map((s) => [s.id, s]));
+  const liveById = new Map(sessions.map((s) => [s.id, s]));
 
   const rawNodes: Node<DagNodeData>[] = [];
   const rawEdges: Edge[] = [];
+  const allClusterIds: string[] = [];
+  const createdSubagentNodes = new Set<string>();
 
-  const rootId = `root-${session.id}`;
-  rawNodes.push({
-    id: rootId,
-    type: 'dagNode',
-    position: { x: 0, y: 0 },
-    data: {
-      kind: 'root',
-      label: `// ${session.id.slice(0, 8)}`,
-      subtitle: `${session.surface} · ${session.model ?? 'agent'}`,
-      status: session.status,
-      stepIndex: session.steps[0]?.stepIndex ?? 0,
-      durationMs: null,
-      tokens: session.totalTokens,
-      toolCount: session.steps.reduce((acc, s) => acc + s.toolCalls.length, 0),
-    },
-  });
+  for (const session of sessions) {
+    const isFocused = session.id === focusedSessionId;
+    const rootId = `root-${session.id}`;
 
-  const clusters = groupIntoClusters(session.steps);
-  const clusterIds = clusters.map((c) => c.id);
-  let prevSpineId = rootId;
-
-  for (const cluster of clusters) {
-    const matchesStatus = statusFilter === 'all' || cluster.status === statusFilter;
-    const matchesQuery =
-      !query ||
-      cluster.label.toLowerCase().includes(query) ||
-      cluster.tools.some((t) => t.call.name.toLowerCase().includes(query));
-
-    if (!matchesStatus || !matchesQuery) continue;
-
-    const expanded = expandedClusters.has(cluster.id);
     rawNodes.push({
-      id: cluster.id,
+      id: rootId,
       type: 'dagNode',
       position: { x: 0, y: 0 },
       data: {
-        kind: 'cluster',
-        clusterId: cluster.id,
-        label: cluster.label,
-        subtitle: `${cluster.tools.length} tool${cluster.tools.length === 1 ? '' : 's'} · #${cluster.stepIndex}`,
-        status: cluster.status,
-        stepIndex: cluster.stepIndex,
-        durationMs: cluster.durationMs,
-        tokens: cluster.tokens,
-        toolCount: cluster.tools.length,
-        expanded,
+        kind: 'root',
+        sessionId: session.id,
+        label: session.id.slice(0, 8),
+        subtitle: `${session.surface.toUpperCase()} · ${session.model ?? 'agent'}`,
+        status: session.status,
+        stepIndex: session.steps[0]?.stepIndex ?? 0,
+        durationMs: null,
+        tokens: session.totalTokens,
+        toolCount: session.steps.reduce((acc, s) => acc + s.toolCalls.length, 0),
+        direction,
+        isFocusedSession: isFocused,
       },
     });
 
-    rawEdges.push({
-      id: `e-${prevSpineId}-${cluster.id}`,
-      source: prevSpineId,
-      target: cluster.id,
-      animated: cluster.status === 'running',
-    });
-    prevSpineId = cluster.id;
+    const clusters = groupIntoClusters(session.id, session.steps);
+    let prevSpineId = rootId;
 
-    if (expanded) {
-      cluster.tools.forEach((tool, idx) => {
-        if (query && !tool.call.name.toLowerCase().includes(query)) return;
-        const toolId = `tool-${cluster.id}-${tool.stepIndex}-${idx}`;
-        rawNodes.push({
-          id: toolId,
-          type: 'dagNode',
-          position: { x: 0, y: 0 },
-          data: {
-            kind: 'tool',
-            label: tool.call.name,
-            subtitle: `step #${tool.stepIndex}`,
-            status: tool.status,
-            stepIndex: tool.stepIndex,
-            durationMs: tool.durationMs,
-            tokens: null,
-            toolCount: 0,
-            toolName: tool.call.name,
-            toolArgs: tool.call.args,
-          },
-        });
-        rawEdges.push({
-          id: `e-${cluster.id}-${toolId}`,
-          source: cluster.id,
-          target: toolId,
-          animated: tool.status === 'running',
-        });
-      });
-    }
+    for (const cluster of clusters) {
+      allClusterIds.push(cluster.id);
+      const matchesStatus = statusFilter === 'all' || cluster.status === statusFilter;
+      const matchesQuery =
+        !query ||
+        cluster.label.toLowerCase().includes(query) ||
+        cluster.tools.some((t) => t.call.name.toLowerCase().includes(query));
 
-    const clusterSubagents = session.subagentEdges.filter((edge) =>
-      cluster.stepIndices.has(edge.stepIndex)
-    );
-    for (const sub of clusterSubagents) {
-      const childLive = liveById.get(sub.childSessionId);
-      const subStatus: SessionStatus = childLive?.status ?? 'done';
-      if (statusFilter !== 'all' && subStatus !== statusFilter) continue;
+      if (!matchesStatus || !matchesQuery) continue;
 
-      const subId = `subagent-${sub.childSessionId}`;
+      const expanded = expandedClusters.has(cluster.id);
       rawNodes.push({
-        id: subId,
+        id: cluster.id,
         type: 'dagNode',
         position: { x: 0, y: 0 },
         data: {
-          kind: 'subagent',
-          label: sub.role ?? sub.typeName ?? `subagent ${sub.childSessionId.slice(0, 6)}`,
-          subtitle: `${sub.childSessionId.slice(0, 8)}${childLive ? ` · ${childLive.steps.length} steps` : ' · linked'}`,
-          status: subStatus,
-          stepIndex: sub.stepIndex,
-          durationMs: null,
-          tokens: childLive?.totalTokens ?? null,
-          toolCount: childLive?.steps.reduce((a, s) => a + s.toolCalls.length, 0) ?? 0,
-          childSessionId: sub.childSessionId,
-          isChildLive: Boolean(childLive),
-          role: sub.role,
+          kind: 'cluster',
+          sessionId: session.id,
+          clusterId: cluster.id,
+          label: cluster.label,
+          subtitle: `${cluster.tools.length} tool${cluster.tools.length === 1 ? '' : 's'} · #${cluster.stepIndex}`,
+          status: cluster.status,
+          stepIndex: cluster.stepIndex,
+          durationMs: cluster.durationMs,
+          tokens: cluster.tokens,
+          toolCount: cluster.tools.length,
+          direction,
+          isFocusedSession: isFocused,
+          expanded,
         },
       });
+
       rawEdges.push({
-        id: `e-${cluster.id}-${subId}`,
-        source: cluster.id,
-        target: subId,
-        animated: subStatus === 'running',
-        style: { strokeDasharray: '4 3' },
+        id: `e-${prevSpineId}-${cluster.id}`,
+        source: prevSpineId,
+        target: cluster.id,
+        type: 'smoothstep',
+        animated: cluster.status === 'running',
+        data: { sessionId: session.id },
       });
+      prevSpineId = cluster.id;
+
+      if (expanded) {
+        cluster.tools.forEach((tool, idx) => {
+          if (query && !tool.call.name.toLowerCase().includes(query)) return;
+          const toolId = `tool-${session.id}-${tool.stepIndex}-${idx}`;
+          rawNodes.push({
+            id: toolId,
+            type: 'dagNode',
+            position: { x: 0, y: 0 },
+            data: {
+              kind: 'tool',
+              sessionId: session.id,
+              label: tool.call.name,
+              subtitle: `Step #${tool.stepIndex}`,
+              status: tool.status,
+              stepIndex: tool.stepIndex,
+              durationMs: tool.durationMs,
+              tokens: null,
+              toolCount: 0,
+              direction,
+              isFocusedSession: isFocused,
+              toolName: tool.call.name,
+              toolArgs: tool.call.args,
+            },
+          });
+          rawEdges.push({
+            id: `e-${cluster.id}-${toolId}`,
+            source: cluster.id,
+            target: toolId,
+            type: 'smoothstep',
+            animated: tool.status === 'running',
+            data: { sessionId: session.id },
+          });
+        });
+      }
+
+      const clusterSubagents = session.subagentEdges.filter((edge) =>
+        cluster.stepIndices.has(edge.stepIndex)
+      );
+      for (const sub of clusterSubagents) {
+        const childLive = liveById.get(sub.childSessionId);
+        if (childLive) {
+          // Wire directly to the live child session's root node (zero duplicate node!)
+          rawEdges.push({
+            id: `e-${cluster.id}-root-${childLive.id}`,
+            source: cluster.id,
+            target: `root-${childLive.id}`,
+            type: 'smoothstep',
+            animated: childLive.status === 'running',
+            style: { strokeDasharray: '4 3' },
+            data: { sessionId: session.id, targetSessionId: childLive.id },
+          });
+          continue;
+        }
+
+        if (statusFilter !== 'all' && statusFilter !== 'done') continue;
+        const subId = `subagent-${sub.childSessionId}`;
+        if (!createdSubagentNodes.has(subId)) {
+          createdSubagentNodes.add(subId);
+          rawNodes.push({
+            id: subId,
+            type: 'dagNode',
+            position: { x: 0, y: 0 },
+            data: {
+              kind: 'subagent',
+              sessionId: session.id,
+              label:
+                sub.role ??
+                sub.typeName ??
+                `Subagent ${sub.childSessionId.slice(0, 6)}`,
+              subtitle: `${sub.childSessionId.slice(0, 8)} · linked`,
+              status: 'done',
+              stepIndex: sub.stepIndex,
+              durationMs: null,
+              tokens: null,
+              toolCount: 0,
+              direction,
+              isFocusedSession: isFocused,
+              childSessionId: sub.childSessionId,
+              isChildLive: false,
+              role: sub.role,
+            },
+          });
+        }
+        rawEdges.push({
+          id: `e-${cluster.id}-${subId}`,
+          source: cluster.id,
+          target: subId,
+          type: 'smoothstep',
+          style: { strokeDasharray: '4 3' },
+          data: { sessionId: session.id },
+        });
+      }
     }
   }
 
-  const graph = new dagre.graphlib.Graph();
-  graph.setDefaultEdgeLabel(() => ({}));
-  graph.setGraph({ rankdir: direction, nodesep: 42, ranksep: 58 });
-
-  for (const node of rawNodes) {
-    const size = NODE_SIZES[node.data.kind];
-    graph.setNode(node.id, size);
-  }
+  // Partition into connected components so independent session constellations never overlap
+  const adj = new Map<string, string[]>();
+  for (const node of rawNodes) adj.set(node.id, []);
   for (const edge of rawEdges) {
-    graph.setEdge(edge.source, edge.target);
+    adj.get(edge.source)?.push(edge.target);
+    adj.get(edge.target)?.push(edge.source);
   }
 
-  dagre.layout(graph);
+  const visited = new Set<string>();
+  const nodeById = new Map(rawNodes.map((n) => [n.id, n]));
+  const positioned = new Map<string, { x: number; y: number }>();
+  let offsetPrimary = 0;
+  const COMPONENT_GAP = 110;
 
-  const nodes = rawNodes.map((node) => {
-    const pos = graph.node(node.id);
-    const size = NODE_SIZES[node.data.kind];
-    return {
-      ...node,
-      position: {
-        x: Math.round(pos.x - size.width / 2),
-        y: Math.round(pos.y - size.height / 2),
-      },
-    };
-  });
+  for (const seed of rawNodes) {
+    if (visited.has(seed.id)) continue;
+    const compIds: string[] = [];
+    const queue = [seed.id];
+    visited.add(seed.id);
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      compIds.push(curr);
+      for (const nxt of adj.get(curr) ?? []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
 
-  return { nodes, edges: rawEdges, clusterIds };
+    const compSet = new Set(compIds);
+    const graph = new dagre.graphlib.Graph();
+    graph.setDefaultEdgeLabel(() => ({}));
+    graph.setGraph({ rankdir: direction, nodesep: 58, ranksep: 68, edgesep: 28 });
+
+    for (const id of compIds) {
+      const node = nodeById.get(id)!;
+      graph.setNode(id, { ...NODE_SIZES[node.data.kind] });
+    }
+    for (const edge of rawEdges) {
+      if (compSet.has(edge.source) && compSet.has(edge.target)) {
+        graph.setEdge(edge.source, edge.target);
+      }
+    }
+
+    dagre.layout(graph);
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const localPos = new Map<string, { x: number; y: number }>();
+
+    for (const id of compIds) {
+      const node = nodeById.get(id)!;
+      const size = NODE_SIZES[node.data.kind];
+      const p = graph.node(id);
+      const x = Math.round(p.x - size.width / 2);
+      const y = Math.round(p.y - size.height / 2);
+      localPos.set(id, { x, y });
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + size.width);
+      maxY = Math.max(maxY, y + size.height);
+    }
+
+    const compWidth = Math.max(1, maxX - minX);
+    const compHeight = Math.max(1, maxY - minY);
+
+    for (const [id, p] of localPos.entries()) {
+      const shifted =
+        direction === 'TB'
+          ? { x: p.x - minX + offsetPrimary, y: p.y - minY }
+          : { x: p.x - minX, y: p.y - minY + offsetPrimary };
+      positioned.set(id, shifted);
+    }
+
+    offsetPrimary += (direction === 'TB' ? compWidth : compHeight) + COMPONENT_GAP;
+  }
+
+  const nodes = rawNodes.map((node) => ({
+    ...node,
+    position: positioned.get(node.id) ?? { x: 0, y: 0 },
+  }));
+
+  return { nodes, edges: rawEdges, clusterIds: allClusterIds };
 }

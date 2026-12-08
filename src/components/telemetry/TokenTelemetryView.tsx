@@ -81,7 +81,7 @@ export function TokenTelemetryView({
 
       <div className="mt-4 rounded border border-[var(--border-grid)] bg-[var(--surface-tile)] p-3">
         <div className="font-mono-data mb-3 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-          <span>// per-turn token usage ({telemetry.turns.length} turns)</span>
+          <span>Per-Turn Token Usage ({telemetry.turns.length} turns)</span>
           <span>click any bar to inspect step</span>
         </div>
 
@@ -129,7 +129,7 @@ export function TokenTelemetryView({
       <div className="mt-4 grid grid-cols-2 gap-4">
         <div className="rounded border border-[var(--border-grid)]">
           <div className="font-mono-data border-b border-[var(--border-grid)] bg-[var(--surface-box)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
-            // by model
+            By Model
           </div>
           <div className="divide-y divide-[var(--border-grid)]">
             {telemetry.byModel.map((row) => (
@@ -149,7 +149,7 @@ export function TokenTelemetryView({
 
         <div className="rounded border border-[var(--border-grid)]">
           <div className="font-mono-data border-b border-[var(--border-grid)] bg-[var(--surface-box)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
-            // by agent & subagents
+            By Agent &amp; Subagents
           </div>
           <div className="divide-y divide-[var(--border-grid)]">
             {telemetry.bySubagent.map((row) => (

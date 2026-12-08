@@ -95,7 +95,7 @@ export function DagDetailDrawer({
           onClick={() => onInspectStep(node.stepIndex)}
           className="font-mono-data flex w-full items-center justify-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--text-primary)] px-3 py-1.5 text-xs text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
         >
-          <span>inspect in // inspector</span>
+          <span>Inspect in Inspector</span>
           <ArrowRight size={13} />
         </button>
       </div>

@@ -60,7 +60,7 @@ export function HookBridgeModal({ open, hud, onClose }: HookBridgeModalProps) {
         <div className="flex items-center justify-between border-b border-[var(--border-grid)] px-4 py-3">
           <div className="font-mono-data flex items-center gap-2 text-xs font-medium">
             <PlugsConnected size={14} />
-            <span>// agy hook bridge (127.0.0.1:{preview?.port ?? 47821})</span>
+            <span>AGY Hook Bridge (127.0.0.1:{preview?.port ?? 47821})</span>
           </div>
           <button
             type="button"

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { emit, listen } from '@tauri-apps/api/event';
 
 export type Theme = 'light' | 'dark';
 
@@ -37,9 +38,17 @@ export function useTheme() {
     };
     media.addEventListener('change', onChange);
     window.addEventListener('storage', onStorage);
+
+    const unlistenPromise = listen<Theme>('theme:changed', (event) => {
+      if (event.payload === 'light' || event.payload === 'dark') {
+        setTheme(event.payload);
+      }
+    }).catch(() => undefined);
+
     return () => {
       media.removeEventListener('change', onChange);
       window.removeEventListener('storage', onStorage);
+      void unlistenPromise.then((fn) => fn?.());
     };
   }, []);
 
@@ -47,6 +56,7 @@ export function useTheme() {
     setTheme((prev) => {
       const next: Theme = prev === 'dark' ? 'light' : 'dark';
       localStorage.setItem(STORAGE_KEY, next);
+      void emit('theme:changed', next).catch(() => {});
       return next;
     });
   };

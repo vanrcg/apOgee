@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildSessionDag } from '../dagBuilder';
+import { buildMultiSessionDag } from '../dagBuilder';
 import type { SessionSnapshot } from '../../types/telemetry';
 
-function makeFixtureSession(): SessionSnapshot {
+function makeFixtureSession(id: string, childId?: string): SessionSnapshot {
   return {
-    id: 'parent-session-001',
+    id,
     surface: 'cli',
     transcriptPath: 'transcript.jsonl',
     fullTranscriptPath: 'transcript_full.jsonl',
@@ -14,15 +14,17 @@ function makeFixtureSession(): SessionSnapshot {
     activeTool: 'read_file',
     model: 'gemini-4',
     totalTokens: { inputTokens: 500, cacheReadTokens: 200, outputTokens: 120 },
-    subagentEdges: [
-      {
-        parentSessionId: 'parent-session-001',
-        childSessionId: 'child-sub-999',
-        stepIndex: 1,
-        role: 'Codebase Researcher',
-        typeName: 'research',
-      },
-    ],
+    subagentEdges: childId
+      ? [
+          {
+            parentSessionId: id,
+            childSessionId: childId,
+            stepIndex: 1,
+            role: 'Codebase Researcher',
+            typeName: 'research',
+          },
+        ]
+      : [],
     steps: [
       {
         stepIndex: 0,
@@ -61,33 +63,37 @@ function makeFixtureSession(): SessionSnapshot {
   };
 }
 
-describe('buildSessionDag', () => {
-  it('builds root, cluster, and subagent nodes with non-overlapping coordinates', () => {
-    const session = makeFixtureSession();
-    const { nodes, edges, clusterIds } = buildSessionDag({
-      session,
-      allSessions: [session],
+describe('buildMultiSessionDag', () => {
+  it('renders multiple sessions simultaneously and wires live child sessions directly without duplicates', () => {
+    const parent = makeFixtureSession('parent-001', 'child-999');
+    const child = makeFixtureSession('child-999');
+    const independent = makeFixtureSession('solo-777');
+
+    const { nodes, edges } = buildMultiSessionDag({
+      sessions: [parent, child, independent],
+      focusedSessionId: parent.id,
       expandedClusters: new Set(),
       direction: 'TB',
       statusFilter: 'all',
       toolQuery: '',
     });
 
-    expect(clusterIds).toEqual(['cluster-1']);
-    expect(nodes.map((n) => n.data.kind)).toEqual(['root', 'cluster', 'subagent']);
-    expect(edges).toHaveLength(2);
-    expect(edges[1].target).toBe('subagent-child-sub-999');
+    const roots = nodes.filter((n) => n.data.kind === 'root');
+    expect(roots).toHaveLength(3);
+    // Zero duplicate offline subagent nodes when child-999 is already live
+    expect(nodes.filter((n) => n.data.kind === 'subagent')).toHaveLength(0);
+    expect(edges.some((e) => e.target === 'root-child-999')).toBe(true);
 
     const coords = new Set(nodes.map((n) => `${n.position.x},${n.position.y}`));
     expect(coords.size).toBe(nodes.length);
   });
 
   it('expands cluster into individual tool nodes and filters by toolQuery', () => {
-    const session = makeFixtureSession();
-    const expanded = buildSessionDag({
-      session,
-      allSessions: [session],
-      expandedClusters: new Set(['cluster-1']),
+    const parent = makeFixtureSession('parent-001', 'offline-sub-123');
+    const expanded = buildMultiSessionDag({
+      sessions: [parent],
+      focusedSessionId: parent.id,
+      expandedClusters: new Set(['cluster-parent-001-1']),
       direction: 'LR',
       statusFilter: 'all',
       toolQuery: 'read_file',
@@ -96,5 +102,6 @@ describe('buildSessionDag', () => {
     const toolNodes = expanded.nodes.filter((n) => n.data.kind === 'tool');
     expect(toolNodes).toHaveLength(1);
     expect(toolNodes[0].data.label).toBe('read_file');
+    expect(expanded.nodes.some((n) => n.id === 'subagent-offline-sub-123')).toBe(true);
   });
 });
