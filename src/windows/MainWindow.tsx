@@ -1,10 +1,14 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
+  ArrowsInSimple,
+  ArrowsOutSimple,
   ChartBar,
   GitBranch,
   MagnifyingGlass,
   Moon,
   Pulse,
+  SidebarSimple,
   Sun,
 } from '@phosphor-icons/react';
 import { DagCanvas } from '../components/dag/DagCanvas';
@@ -20,6 +24,8 @@ import { useTheme } from '../hooks/useTheme';
 
 type ViewId = 'dag' | 'inspector' | 'waterfall' | 'tokens';
 
+const SIDEBAR_STORAGE_KEY = 'apogee-sidebar';
+
 const NAV_ITEMS: Array<{ id: ViewId; label: string; icon: typeof GitBranch }> = [
   { id: 'dag', label: 'DAG', icon: GitBranch },
   { id: 'inspector', label: 'Inspector', icon: MagnifyingGlass },
@@ -32,134 +38,245 @@ export function MainWindow() {
   const [activeView, setActiveView] = useState<ViewId>('dag');
   const [focusedStepIndex, setFocusedStepIndex] = useState<number | null>(null);
   const [hookModalOpen, setHookModalOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_STORAGE_KEY) !== 'closed';
+    } catch {
+      return true;
+    }
+  });
+
   const { sessions, selectedSession, setSelectedId } = useLiveSessions();
   const hud = useHudState();
 
-  const handleInspectStep = (stepIndex: number) => {
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? 'open' : 'closed');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      const win = getCurrentWindow();
+      const current = await win.isFullscreen();
+      await win.setFullscreen(!current);
+      setIsFullscreen(!current);
+    } catch {
+      // fallback for browser preview
+    }
+  }, []);
+
+  const handleInspectStep = useCallback((stepIndex: number) => {
+    setZenMode(false);
     setFocusedStepIndex(stepIndex);
     setActiveView('inspector');
-  };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F11') {
+        e.preventDefault();
+        void toggleFullscreen();
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (hookModalOpen) {
+          setHookModalOpen(false);
+        } else if (zenMode) {
+          setZenMode(false);
+        }
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable;
+      if (inInput || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === '1') {
+        setActiveView('dag');
+      } else if (e.key === '2') {
+        setZenMode(false);
+        setActiveView('inspector');
+      } else if (e.key === '3') {
+        setZenMode(false);
+        setActiveView('waterfall');
+      } else if (e.key === '4') {
+        setZenMode(false);
+        setActiveView('tokens');
+      } else if ((e.key === 'f' || e.key === 'F') && activeView === 'dag') {
+        e.preventDefault();
+        setZenMode((z) => !z);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeView, hookModalOpen, toggleFullscreen, zenMode]);
+
+  const showChrome = !(zenMode && activeView === 'dag');
 
   return (
     <div className="flex h-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-grid)] bg-[var(--surface-tile)] px-4">
-        <div className="flex items-center gap-6">
-          <div className="flex items-center gap-2 select-none">
-            <OrbitalApexGlyph
-              size={20}
-              active={sessions.some((s) => s.status === 'running')}
-            />
-            <span className="font-heading text-sm font-bold tracking-tight">
-              // apOgee
-            </span>
-          </div>
+      {showChrome && (
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-grid)] bg-[var(--surface-tile)] px-4">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label="Toggle sessions sidebar"
+              title="Toggle sessions sidebar"
+              className="flex h-7 w-7 items-center justify-center rounded border border-[var(--border-grid)] bg-[var(--surface-tile)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-ink)] hover:bg-[var(--surface-box)]"
+            >
+              <SidebarSimple size={14} weight={sidebarOpen ? 'fill' : 'regular'} />
+            </button>
 
-          <nav className="flex items-center gap-1" aria-label="Primary views">
-            {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-              const selected = activeView === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setActiveView(id)}
-                  className={`font-mono-data flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs transition-colors ${
-                    selected
-                      ? 'border border-[var(--border-strong)] bg-[var(--surface-box)] text-[var(--text-primary)]'
-                      : 'border border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-box)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <Icon size={14} weight={selected ? 'bold' : 'regular'} />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+            <div className="flex items-center gap-2 select-none">
+              <OrbitalApexGlyph
+                size={20}
+                active={sessions.some((s) => s.status === 'running')}
+              />
+              <span className="font-heading text-sm font-bold tracking-tight">
+                // apOgee
+              </span>
+            </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setHookModalOpen(true)}
-            className="font-mono-data flex items-center gap-1.5 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-ink)]"
-          >
-            <StatusDot status={hud.hookConnected ? 'done' : 'idle'} />
-            <span>
-              hook: {hud.hookConnected ? `live (${hud.hookEventsCount})` : 'off'}
-            </span>
-          </button>
-
-          <div className="font-mono-data flex items-center gap-2 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
-            <StatusDot status={sessions.length > 0 ? 'running' : 'done'} />
-            <span>
-              {sessions.length > 0
-                ? `live: ${sessions.length} session${sessions.length > 1 ? 's' : ''}`
-                : 'watcher: live'}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-            className="flex h-8 w-8 items-center justify-center rounded border border-[var(--border-grid)] bg-[var(--surface-tile)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-ink)] hover:bg-[var(--surface-box)]"
-          >
-            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
-        </div>
-      </header>
-
-      <div className="flex min-h-0 flex-1">
-        <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border-grid)] bg-[var(--surface-tile)]">
-          <div className="font-mono-data border-b border-[var(--border-grid)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
-            Live Sessions ({sessions.length})
-          </div>
-          <div className="flex-1 overflow-y-auto">
-            {sessions.length === 0 ? (
-              <p className="p-3 text-xs leading-relaxed text-[var(--text-muted)]">
-                Listening to{' '}
-                <code className="font-mono-data text-[var(--text-secondary)]">
-                  ~/.gemini/*/brain
-                </code>
-                . Trigger any AGY turn to stream live telemetry here.
-              </p>
-            ) : (
-              sessions.map((session) => {
-                const isSelected = selectedSession?.id === session.id;
+            <nav className="ml-2 flex items-center gap-1" aria-label="Primary views">
+              {NAV_ITEMS.map(({ id, label, icon: Icon }, idx) => {
+                const selected = activeView === id;
                 return (
                   <button
-                    key={session.id}
+                    key={id}
                     type="button"
-                    onClick={() => {
-                      setSelectedId(session.id);
-                      setFocusedStepIndex(null);
-                    }}
-                    className={`flex w-full flex-col gap-1 border-b border-[var(--border-grid)] px-3 py-2.5 text-left transition-colors ${
-                      isSelected
-                        ? 'bg-[var(--surface-box)]'
-                        : 'hover:bg-[var(--surface-box)]/60'
+                    title={`${label} (${idx + 1})`}
+                    onClick={() => setActiveView(id)}
+                    className={`font-mono-data flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs transition-colors ${
+                      selected
+                        ? 'border border-[var(--border-strong)] bg-[var(--surface-box)] text-[var(--text-primary)]'
+                        : 'border border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-box)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <div className="font-mono-data flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-2 font-medium">
-                        <StatusDot status={session.status} />
-                        {session.id.slice(0, 8)}
-                      </span>
-                      <span className="text-[10px] uppercase text-[var(--text-muted)]">
-                        {session.surface}
-                      </span>
-                    </div>
-                    <div className="font-mono-data flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                      <span className="truncate">
-                        {session.activeTool ?? session.status}
-                      </span>
-                      <span>{session.steps.length} steps</span>
-                    </div>
+                    <Icon size={14} weight={selected ? 'bold' : 'regular'} />
+                    <span>{label}</span>
                   </button>
                 );
-              })
-            )}
+              })}
+            </nav>
           </div>
-        </aside>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHookModalOpen(true)}
+              className="font-mono-data flex items-center gap-1.5 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-ink)]"
+            >
+              <StatusDot status={hud.hookConnected ? 'done' : 'idle'} />
+              <span>
+                hook: {hud.hookConnected ? `live (${hud.hookEventsCount})` : 'off'}
+              </span>
+            </button>
+
+            <div className="font-mono-data flex items-center gap-2 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
+              <StatusDot status={sessions.length > 0 ? 'running' : 'done'} />
+              <span>
+                {sessions.length > 0
+                  ? `live: ${sessions.length} session${sessions.length > 1 ? 's' : ''}`
+                  : 'watcher: live'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              aria-label="Toggle fullscreen (F11)"
+              title="Toggle fullscreen (F11)"
+              className="flex h-8 w-8 items-center justify-center rounded border border-[var(--border-grid)] bg-[var(--surface-tile)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-ink)] hover:bg-[var(--surface-box)]"
+            >
+              {isFullscreen ? (
+                <ArrowsInSimple size={15} />
+              ) : (
+                <ArrowsOutSimple size={15} />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              title="Toggle light/dark theme"
+              className="flex h-8 w-8 items-center justify-center rounded border border-[var(--border-grid)] bg-[var(--surface-tile)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-ink)] hover:bg-[var(--surface-box)]"
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+          </div>
+        </header>
+      )}
+
+      <div className="flex min-h-0 flex-1">
+        {showChrome && sidebarOpen && (
+          <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border-grid)] bg-[var(--surface-tile)]">
+            <div className="font-mono-data border-b border-[var(--border-grid)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
+              Live Sessions ({sessions.length})
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              {sessions.length === 0 ? (
+                <p className="p-3 text-xs leading-relaxed text-[var(--text-muted)]">
+                  Listening to{' '}
+                  <code className="font-mono-data text-[var(--text-secondary)]">
+                    ~/.gemini/*/brain
+                  </code>
+                  . Trigger any AGY turn to stream live telemetry here.
+                </p>
+              ) : (
+                sessions.map((session) => {
+                  const isSelected = selectedSession?.id === session.id;
+                  return (
+                    <button
+                      key={session.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(session.id);
+                        setFocusedStepIndex(null);
+                      }}
+                      className={`flex w-full flex-col gap-1 border-b border-[var(--border-grid)] px-3 py-2.5 text-left transition-colors ${
+                        isSelected
+                          ? 'bg-[var(--surface-box)]'
+                          : 'hover:bg-[var(--surface-box)]/60'
+                      }`}
+                    >
+                      <div className="font-mono-data flex items-center justify-between text-xs">
+                        <span className="flex items-center gap-2 font-medium">
+                          <StatusDot status={session.status} />
+                          {session.id.slice(0, 8)}
+                        </span>
+                        <span className="text-[10px] uppercase text-[var(--text-muted)]">
+                          {session.surface}
+                        </span>
+                      </div>
+                      <div className="font-mono-data flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                        <span className="truncate">
+                          {session.activeTool ?? session.status}
+                        </span>
+                        <span>{session.steps.length} steps</span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        )}
 
         <main className="bg-dot-grid flex min-w-0 flex-1 flex-col overflow-hidden">
           {!selectedSession ? (
@@ -185,6 +302,8 @@ export function MainWindow() {
               sessions={sessions}
               focusedSessionId={selectedSession.id}
               theme={theme}
+              zenMode={zenMode}
+              onToggleZen={() => setZenMode((z) => !z)}
               onInspectStep={handleInspectStep}
               onSelectSession={(id) => {
                 setSelectedId(id);

@@ -7,6 +7,7 @@ export interface ForceBody {
   anchorX?: number;
   anchorY?: number;
   pinned?: boolean;
+  active?: boolean;
 }
 
 export interface ForceLink {
@@ -16,31 +17,88 @@ export interface ForceLink {
   strength?: number;
 }
 
-export interface ForceStepConfig {
-  gravity?: number;
-  repulsion?: number;
+export interface ForceSettings {
+  gravity: number;
+  repulsion: number;
+  linkScale: number;
+}
+
+export interface ForceStepConfig extends Partial<ForceSettings> {
   damping?: number;
   maxVelocity?: number;
   cellSize?: number;
+  ambientTick?: number;
+}
+
+const FORCES_STORAGE_KEY = 'apogee-forces';
+
+export const DEFAULT_FORCE_SETTINGS: ForceSettings = {
+  gravity: 0.018,
+  repulsion: 1800,
+  linkScale: 1.0,
+};
+
+export function loadForceSettings(): ForceSettings {
+  try {
+    const raw = localStorage.getItem(FORCES_STORAGE_KEY);
+    if (!raw) return DEFAULT_FORCE_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<ForceSettings>;
+    return {
+      gravity:
+        typeof parsed.gravity === 'number'
+          ? parsed.gravity
+          : DEFAULT_FORCE_SETTINGS.gravity,
+      repulsion:
+        typeof parsed.repulsion === 'number'
+          ? parsed.repulsion
+          : DEFAULT_FORCE_SETTINGS.repulsion,
+      linkScale:
+        typeof parsed.linkScale === 'number'
+          ? parsed.linkScale
+          : DEFAULT_FORCE_SETTINGS.linkScale,
+    };
+  } catch {
+    return DEFAULT_FORCE_SETTINGS;
+  }
+}
+
+export function saveForceSettings(settings: ForceSettings): void {
+  try {
+    localStorage.setItem(FORCES_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function resetForceSettings(): ForceSettings {
+  try {
+    localStorage.removeItem(FORCES_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  return DEFAULT_FORCE_SETTINGS;
 }
 
 /**
  * Single tick of an Obsidian-style continuous force-directed simulation:
- * - Center gravity pulls all constellations gently toward (0, 0)
- * - O(N) spatial-hash grid repulsion keeps nodes cleanly separated
- * - Hooke's law link springs bind connected nodes at target rest lengths
- * - Velocity damping settles the system to rest (returns maxSpeed for auto-sleep)
+ * - Per-session gravity anchors keep separate constellations naturally apart
+ * - O(N) spatial-hash grid repulsion keeps nodes cleanly separated at 60fps
+ * - Hooke's law link springs bind connected nodes at scaled rest lengths
+ * - Subtle ambient micro-drift on active (`running`) nodes
+ * - Velocity damping settles to rest (returns maxSpeed for auto-sleep)
  */
 export function stepForceSimulation(
   bodies: ForceBody[],
   links: ForceLink[],
   config: ForceStepConfig = {}
 ): number {
-  const gravity = config.gravity ?? 0.018;
-  const repulsion = config.repulsion ?? 1800;
-  const damping = config.damping ?? 0.82;
-  const maxVelocity = config.maxVelocity ?? 24;
-  const cellSize = config.cellSize ?? 140;
+  const gravity = config.gravity ?? DEFAULT_FORCE_SETTINGS.gravity;
+  const repulsion = config.repulsion ?? DEFAULT_FORCE_SETTINGS.repulsion;
+  const linkScale = config.linkScale ?? DEFAULT_FORCE_SETTINGS.linkScale;
+  const damping = config.damping ?? 0.84;
+  const maxVelocity = config.maxVelocity ?? 26;
+  const cellSize = config.cellSize ?? 150;
+  const ambientTick = config.ambientTick ?? 0;
 
   if (bodies.length === 0) return 0;
 
@@ -60,19 +118,24 @@ export function stepForceSimulation(
     bucket.push(b);
   }
 
-  // 1. Center gravity + local spatial-hash repulsion
-  for (const a of bodies) {
+  for (let idx = 0; idx < bodies.length; idx++) {
+    const a = bodies[idx];
     if (a.pinned) {
       a.vx = 0;
       a.vy = 0;
       continue;
     }
 
-    // Pull toward this session's own gravity anchor so constellations stay naturally separated
     const ax = a.anchorX ?? 0;
     const ay = a.anchorY ?? 0;
     a.vx += (ax - a.x) * gravity;
     a.vy += (ay - a.y) * gravity;
+
+    // Gentle organic micro-drift on active running nodes
+    if (a.active && ambientTick > 0) {
+      a.vx += Math.sin(ambientTick * 0.04 + idx * 1.7) * 0.06;
+      a.vy += Math.cos(ambientTick * 0.035 + idx * 2.1) * 0.06;
+    }
 
     const cx = Math.floor(a.x / cellSize);
     const cy = Math.floor(a.y / cellSize);
@@ -86,7 +149,6 @@ export function stepForceSimulation(
           let dy = a.y - b.y;
           let distSq = dx * dx + dy * dy;
           if (distSq < 1) {
-            // Deterministic tiny jitter if two nodes spawn on exact same pixel
             dx = a.id < b.id ? -1 : 1;
             dy = a.id < b.id ? 0.5 : -0.5;
             distSq = 1.25;
@@ -101,7 +163,6 @@ export function stepForceSimulation(
     }
   }
 
-  // 2. Hooke's law link springs
   for (const link of links) {
     const a = byId.get(link.source);
     const b = byId.get(link.target);
@@ -110,7 +171,8 @@ export function stepForceSimulation(
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const dist = Math.hypot(dx, dy) || 0.001;
-    const displacement = dist - link.restLength;
+    const targetLen = link.restLength * linkScale;
+    const displacement = dist - targetLen;
     const k = link.strength ?? 0.075;
     const fx = (dx / dist) * displacement * k;
     const fy = (dy / dist) * displacement * k;
@@ -125,7 +187,6 @@ export function stepForceSimulation(
     }
   }
 
-  // 3. Integrate velocity with damping and clamp
   let maxSpeed = 0;
   for (const b of bodies) {
     if (b.pinned) {

@@ -44,4 +44,23 @@ describe('stepForceSimulation', () => {
     }
     expect(Math.hypot(overlapping[0].x - overlapping[1].x, overlapping[0].y - overlapping[1].y)).toBeGreaterThan(25);
   });
+
+  it('scales equilibrium link distance when linkScale changes', () => {
+    const tight: ForceBody[] = [
+      { id: 'r', x: 0, y: 0, vx: 0, vy: 0, pinned: true },
+      { id: 't', x: 150, y: 0, vx: 0, vy: 0 },
+    ];
+    const wide: ForceBody[] = [
+      { id: 'r', x: 0, y: 0, vx: 0, vy: 0, pinned: true },
+      { id: 't', x: 150, y: 0, vx: 0, vy: 0 },
+    ];
+    const links: ForceLink[] = [{ source: 'r', target: 't', restLength: 80 }];
+
+    for (let i = 0; i < 80; i++) {
+      stepForceSimulation(tight, links, { linkScale: 0.7 });
+      stepForceSimulation(wide, links, { linkScale: 1.5 });
+    }
+
+    expect(wide[1].x).toBeGreaterThan(tight[1].x + 25);
+  });
 });
