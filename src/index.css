@@ -178,6 +178,104 @@
   }
 }
 
+/* Opening Sequence Choreography */
+@keyframes introNodeFade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes introCameraZoom {
+  0%,
+  28% {
+    transform: scale(2.6) translate(-4.4px, 5.7px);
+  }
+  100% {
+    transform: scale(1) translate(0, 0);
+  }
+}
+
+@keyframes introOrbitDraw {
+  0% {
+    stroke-dashoffset: 52;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes introRevealUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes monoSheenSweep {
+  from {
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  to {
+    transform: translateX(280%) skewX(-20deg);
+  }
+}
+
+.intro-node-fade {
+  animation: introNodeFade 460ms var(--ease-editorial) both;
+}
+
+.intro-camera-zoom {
+  animation: introCameraZoom 1250ms var(--ease-blueprint) 180ms both;
+}
+
+.intro-orbit-draw {
+  stroke-dasharray: 52;
+  stroke-dashoffset: 52;
+  animation: introOrbitDraw 880ms var(--ease-editorial) 540ms forwards;
+}
+
+.intro-wordmark-in {
+  opacity: 0;
+  animation: introRevealUp 480ms var(--ease-blueprint) 1320ms forwards;
+}
+
+.intro-cta-in {
+  opacity: 0;
+  animation: introRevealUp 440ms var(--ease-blueprint) 1720ms forwards;
+}
+
+.mono-cta-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.mono-cta-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, var(--dot-base), transparent);
+  transform: translateX(-140%) skewX(-20deg);
+  pointer-events: none;
+}
+
+.mono-cta-sheen:hover::after,
+.mono-cta-sheen:focus-visible::after {
+  animation: monoSheenSweep 640ms var(--ease-editorial) forwards;
+}
+
 .dag-node-enter {
   animation: dagNodeEnter 220ms var(--ease-blueprint) both;
 }
@@ -194,8 +292,16 @@
   .animate-apex-pulse,
   .dag-node-enter,
   .dag-sonar-ring,
-  .dag-hover-card {
+  .dag-hover-card,
+  .intro-node-fade,
+  .intro-camera-zoom,
+  .intro-orbit-draw,
+  .intro-wordmark-in,
+  .intro-cta-in {
     animation: none;
+    opacity: 1;
+    transform: none;
+    stroke-dashoffset: 0;
   }
 }
 
