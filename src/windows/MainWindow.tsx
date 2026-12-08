@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ChartBar,
   GitBranch,
@@ -7,6 +7,7 @@ import {
   Pulse,
   Sun,
 } from '@phosphor-icons/react';
+import { DagCanvas } from '../components/dag/DagCanvas';
 import { LiveStepRow } from '../components/LiveStepRow';
 import { OrbitalApexGlyph } from '../components/OrbitalApexGlyph';
 import { StatusDot } from '../components/StatusDot';
@@ -24,8 +25,20 @@ const NAV_ITEMS: Array<{ id: ViewId; label: string; icon: typeof GitBranch }> = 
 
 export function MainWindow() {
   const { theme, toggleTheme } = useTheme();
-  const [activeView, setActiveView] = useState<ViewId>('inspector');
+  const [activeView, setActiveView] = useState<ViewId>('dag');
+  const [focusedStepIndex, setFocusedStepIndex] = useState<number | null>(null);
   const { sessions, selectedSession, setSelectedId } = useLiveSessions();
+
+  const handleInspectStep = (stepIndex: number) => {
+    setFocusedStepIndex(stepIndex);
+    setActiveView('inspector');
+  };
+
+  useEffect(() => {
+    if (activeView !== 'inspector' || focusedStepIndex === null) return;
+    const el = document.getElementById(`step-row-${focusedStepIndex}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [activeView, focusedStepIndex]);
 
   return (
     <div className="flex h-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -105,7 +118,10 @@ export function MainWindow() {
                   <button
                     key={session.id}
                     type="button"
-                    onClick={() => setSelectedId(session.id)}
+                    onClick={() => {
+                      setSelectedId(session.id);
+                      setFocusedStepIndex(null);
+                    }}
                     className={`flex w-full flex-col gap-1 border-b border-[var(--border-grid)] px-3 py-2.5 text-left transition-colors ${
                       isSelected
                         ? 'bg-[var(--surface-box)]'
@@ -149,10 +165,20 @@ export function MainWindow() {
                   <code className="font-mono-data rounded bg-[var(--surface-box)] px-1.5 py-0.5 text-xs">
                     agy
                   </code>{' '}
-                  CLI, IDE, or App to stream turns, tools, and tokens in real time.
+                  CLI, IDE, or App to stream turns, tools, and subagent graphs in real time.
                 </p>
               </div>
             </div>
+          ) : activeView === 'dag' ? (
+            <DagCanvas
+              session={selectedSession}
+              allSessions={sessions}
+              onInspectStep={handleInspectStep}
+              onSelectSession={(id) => {
+                setSelectedId(id);
+                setFocusedStepIndex(null);
+              }}
+            />
           ) : (
             <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface-tile)]/95">
               <div className="font-mono-data flex items-center justify-between border-b border-[var(--border-grid)] px-4 py-2 text-xs">
@@ -174,11 +200,17 @@ export function MainWindow() {
               </div>
               <div className="flex-1 overflow-y-auto">
                 {[...selectedSession.steps].reverse().map((step) => (
-                  <LiveStepRow
+                  <div
                     key={`${selectedSession.id}-${step.stepIndex}`}
-                    sessionId={selectedSession.id}
-                    step={step}
-                  />
+                    id={`step-row-${step.stepIndex}`}
+                    className={
+                      focusedStepIndex === step.stepIndex
+                        ? 'bg-[var(--surface-box)] ring-1 ring-inset ring-[var(--border-strong)]'
+                        : undefined
+                    }
+                  >
+                    <LiveStepRow sessionId={selectedSession.id} step={step} />
+                  </div>
                 ))}
               </div>
             </div>
