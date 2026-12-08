@@ -3,6 +3,9 @@ mod parser;
 mod store;
 mod watcher;
 
+use std::path::Path;
+use std::process::Command;
+
 use chrono::Utc;
 use serde_json::Value;
 use tauri::{
@@ -41,6 +44,42 @@ fn read_full_step(
     step_index: u64,
 ) -> Result<Value, String> {
     store.read_full_step(&session_id, step_index)
+}
+
+#[tauri::command]
+fn open_file_in_editor(path: String) -> Result<(), String> {
+    let target = Path::new(&path);
+    if !target.exists() {
+        return Err(format!("File not found: {}", path));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let code_ok = Command::new("cmd")
+            .args(["/C", "code", &path])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+        if code_ok {
+            return Ok(());
+        }
+
+        Command::new("cmd")
+            .args(["/C", "start", "", &path])
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {}", e))?;
+        return Ok(());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("code")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {}", e))?;
+        Ok(())
+    }
 }
 
 fn toggle_hud_window(app: &AppHandle) {
@@ -100,7 +139,8 @@ pub fn run() {
             open_main_window,
             get_live_sessions,
             get_hud_state,
-            read_full_step
+            read_full_step,
+            open_file_in_editor
         ])
         .setup(move |app| {
             setup_tray(app)?;
