@@ -2,18 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { stepForceSimulation, type ForceBody, type ForceLink } from '../dagForce';
 
 describe('stepForceSimulation', () => {
-  it('pulls distant disconnected nodes inward via center gravity', () => {
+  it('pulls nodes toward their own session gravity anchors so separate constellations stay apart', () => {
     const bodies: ForceBody[] = [
-      { id: 'a', x: 400, y: 0, vx: 0, vy: 0 },
-      { id: 'b', x: -400, y: 0, vx: 0, vy: 0 },
+      { id: 'a', x: 400, y: 0, vx: 0, vy: 0, anchorX: 250, anchorY: 0 },
+      { id: 'b', x: -400, y: 0, vx: 0, vy: 0, anchorX: -250, anchorY: 0 },
     ];
 
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 30; i++) {
       stepForceSimulation(bodies, []);
     }
 
-    expect(bodies[0].x).toBeLessThan(350);
-    expect(bodies[1].x).toBeGreaterThan(-350);
+    expect(bodies[0].x).toBeGreaterThan(200);
+    expect(bodies[0].x).toBeLessThan(320);
+    expect(bodies[1].x).toBeLessThan(-200);
+    expect(bodies[1].x).toBeGreaterThan(-320);
   });
 
   it('pulls connected nodes together with link springs and separates overlapping nodes via repulsion', () => {

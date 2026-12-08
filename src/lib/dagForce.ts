@@ -4,6 +4,8 @@ export interface ForceBody {
   y: number;
   vx: number;
   vy: number;
+  anchorX?: number;
+  anchorY?: number;
   pinned?: boolean;
 }
 
@@ -66,9 +68,11 @@ export function stepForceSimulation(
       continue;
     }
 
-    // Pull toward origin (0, 0) so constellations stay bound near each other
-    a.vx += -a.x * gravity;
-    a.vy += -a.y * gravity;
+    // Pull toward this session's own gravity anchor so constellations stay naturally separated
+    const ax = a.anchorX ?? 0;
+    const ay = a.anchorY ?? 0;
+    a.vx += (ax - a.x) * gravity;
+    a.vy += (ay - a.y) * gravity;
 
     const cx = Math.floor(a.x / cellSize);
     const cy = Math.floor(a.y / cellSize);

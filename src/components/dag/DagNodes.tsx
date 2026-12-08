@@ -13,11 +13,11 @@ interface DagNodeRenderProps extends NodeProps<ApogeeDagNode> {
 }
 
 const SIZE_MAP: Record<DagNodeKind, number> = {
-  root: 28,
+  root: 26,
   epoch: 24,
-  subagent: 24,
-  cluster: 20,
-  tool: 14,
+  subagent: 22,
+  cluster: 18,
+  tool: 12,
 };
 
 const COLOR_VAR_MAP: Record<DagNodeKind, string> = {
@@ -90,21 +90,35 @@ export function DagNodeCard({
       )}
 
       <div
-        className={`relative h-full w-full rounded-full transition-transform duration-150 ${
+        className={`relative flex h-full w-full items-center justify-center rounded-full transition-transform duration-150 ${
           hovered ? 'scale-125' : 'scale-100'
         }`}
         style={{
-          backgroundColor: data.kind === 'epoch' ? 'var(--surface-tile)' : nodeColor,
-          border: data.kind === 'epoch' ? `2.5px solid ${nodeColor}` : undefined,
+          backgroundColor:
+            data.kind === 'epoch' || data.kind === 'subagent'
+              ? 'var(--surface-tile)'
+              : nodeColor,
+          border:
+            data.kind === 'epoch'
+              ? `1.5px solid ${nodeColor}`
+              : data.kind === 'subagent'
+                ? `2px solid ${nodeColor}`
+                : undefined,
           boxShadow: selected
-            ? `0 0 0 2px var(--bg-canvas), 0 0 0 4px ${nodeColor}`
+            ? `0 0 0 2px var(--bg-canvas), 0 0 0 3.5px ${nodeColor}`
             : data.isFocusedSession && data.kind === 'root'
-              ? `0 0 0 2px var(--bg-canvas), 0 0 0 3.5px ${nodeColor}`
+              ? `0 0 0 2px var(--bg-canvas), 0 0 0 3px ${nodeColor}`
               : hovered
                 ? `0 0 0 2px var(--bg-canvas), 0 0 0 3px ${nodeColor}`
                 : '0 0 0 2px var(--bg-canvas)',
         }}
       >
+        {data.kind === 'subagent' && (
+          <span
+            className="pointer-events-none h-2 w-2 rounded-full"
+            style={{ backgroundColor: nodeColor }}
+          />
+        )}
         {data.kind === 'cluster' && data.toolCount > 0 && (
           <span className="font-mono-data pointer-events-none absolute -top-2 -right-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-[var(--border-ink)] bg-[var(--surface-tile)] px-1 text-[8px] font-semibold text-[var(--text-primary)]">
             {data.toolCount}

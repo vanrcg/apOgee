@@ -155,7 +155,7 @@ export function buildMultiSessionDag(options: BuildMultiSessionDagOptions): {
   const allClusterIds: string[] = [];
   const createdSubagentNodes = new Set<string>();
 
-  const sessionOrbitRadius = sessions.length <= 1 ? 0 : 140 + sessions.length * 18;
+  const sessionOrbitRadius = sessions.length <= 1 ? 0 : 260 + sessions.length * 42;
 
   sessions.forEach((session, sIdx) => {
     const isFocused = session.id === focusedSessionId;

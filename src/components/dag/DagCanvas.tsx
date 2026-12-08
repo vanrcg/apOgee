@@ -119,12 +119,25 @@ function DagCanvasInner({
     rafRef.current = requestAnimationFrame(tick);
   }, [setNodes]);
 
-  // Sync physics bodies whenever graph topology changes & warm up gently
+  // Sync physics bodies whenever graph topology changes & assign per-session gravity anchors
   useEffect(() => {
+    const sessionAnchors = new Map<string, { x: number; y: number }>();
+    for (const node of layoutResult.nodes) {
+      if (node.data.kind === 'root') {
+        sessionAnchors.set(node.data.sessionId, {
+          x: node.position.x,
+          y: node.position.y,
+        });
+      }
+    }
+
     const nextBodies = new Map<string, ForceBody>();
     for (const node of layoutResult.nodes) {
+      const anchor = sessionAnchors.get(node.data.sessionId) ?? { x: 0, y: 0 };
       const existing = bodiesRef.current.get(node.id);
       if (existing) {
+        existing.anchorX = anchor.x;
+        existing.anchorY = anchor.y;
         nextBodies.set(node.id, existing);
       } else {
         nextBodies.set(node.id, {
@@ -133,6 +146,8 @@ function DagCanvasInner({
           y: node.position.y,
           vx: 0,
           vy: 0,
+          anchorX: anchor.x,
+          anchorY: anchor.y,
         });
       }
     }
@@ -203,14 +218,26 @@ function DagCanvasInner({
   );
 
   const handleResetLayout = () => {
+    const sessionAnchors = new Map<string, { x: number; y: number }>();
+    for (const node of layoutResult.nodes) {
+      if (node.data.kind === 'root') {
+        sessionAnchors.set(node.data.sessionId, {
+          x: node.position.x,
+          y: node.position.y,
+        });
+      }
+    }
     bodiesRef.current.clear();
     for (const node of layoutResult.nodes) {
+      const anchor = sessionAnchors.get(node.data.sessionId) ?? { x: 0, y: 0 };
       bodiesRef.current.set(node.id, {
         id: node.id,
         x: node.position.x,
         y: node.position.y,
         vx: 0,
         vy: 0,
+        anchorX: anchor.x,
+        anchorY: anchor.y,
       });
     }
     wakePhysics();
@@ -397,7 +424,9 @@ function DagCanvasInner({
               Tool
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[var(--node-subagent)]" />
+              <span className="flex h-2.5 w-2.5 items-center justify-center rounded-full border border-[var(--node-subagent)] bg-[var(--surface-tile)]">
+                <span className="h-1 w-1 rounded-full bg-[var(--node-subagent)]" />
+              </span>
               Subagent
             </span>
             <span className="h-3 w-px bg-[var(--border-grid)]" />
