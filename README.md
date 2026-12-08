@@ -94,6 +94,10 @@ Grab the latest release from [**Releases (`v1.0.0`)**](https://github.com/vanrcg
 
 ---
 
+## License & Attribution
+
+Licensed under the [Apache License 2.0](./LICENSE) — Copyright 2026 Mark Ivan B. Arciga (`vanrcg`). See [NOTICE](./NOTICE) for required redistribution attribution and trademark terms (`// apOgee` and the Orbital Apex Glyph are reserved under Section 6).
+
 ## Project Docs
 
 - [ROADMAP.md](./ROADMAP.md) · [BRAND.md](./BRAND.md)

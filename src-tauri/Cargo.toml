@@ -2,7 +2,8 @@
 name = "apogee"
 version = "1.0.0"
 description = "Live telemetry & forensic visualizer for AGY agents"
-authors = ["vanrcg"]
+authors = ["Mark Ivan B. Arciga (vanrcg)"]
+license = "Apache-2.0"
 edition = "2021"
 
 [lib]
