@@ -1,3 +1,5 @@
+mod hook_server;
+mod hook_setup;
 mod model;
 mod parser;
 mod store;
@@ -11,10 +13,11 @@ use serde_json::Value;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, State,
+    AppHandle, Emitter, LogicalSize, Manager, Size, State,
 };
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-use crate::model::{HudState, SessionSnapshot};
+use crate::model::{HookEvent, HookPreview, HudState, SessionSnapshot};
 use crate::store::SessionStore;
 
 #[tauri::command]
@@ -23,6 +26,20 @@ fn open_main_window(app: AppHandle) -> Result<(), String> {
         window.show().map_err(|e| e.to_string())?;
         window.unminimize().map_err(|e| e.to_string())?;
         window.set_focus().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_hud_expanded(app: AppHandle, expanded: bool) -> Result<(), String> {
+    if let Some(hud) = app.get_webview_window("hud") {
+        let size = if expanded {
+            LogicalSize::new(340.0, 108.0)
+        } else {
+            LogicalSize::new(250.0, 42.0)
+        };
+        hud.set_size(Size::Logical(size))
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -44,6 +61,37 @@ fn read_full_step(
     step_index: u64,
 ) -> Result<Value, String> {
     store.read_full_step(&session_id, step_index)
+}
+
+#[tauri::command]
+fn preview_hook_install() -> Result<HookPreview, String> {
+    hook_setup::preview_hook_install()
+}
+
+#[tauri::command]
+fn install_hook() -> Result<HookPreview, String> {
+    hook_setup::install_hook()
+}
+
+#[tauri::command]
+fn uninstall_hook() -> Result<HookPreview, String> {
+    hook_setup::uninstall_hook()
+}
+
+#[tauri::command]
+fn send_test_hook_ping(app: AppHandle, store: State<'_, SessionStore>) -> HudState {
+    let now_ms = Utc::now().timestamp_millis();
+    store.apply_hook_event(
+        HookEvent {
+            event: "BeforeTool".to_string(),
+            tool_name: Some("hook_ping".to_string()),
+            session_id: None,
+        },
+        now_ms,
+    );
+    let next = store.hud_state(now_ms);
+    let _ = app.emit("hud:state", &next);
+    next
 }
 
 #[tauri::command]
@@ -94,8 +142,13 @@ fn toggle_hud_window(app: &AppHandle) {
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Open Visualizer", true, None::<&str>)?;
-    let toggle_hud_item =
-        MenuItem::with_id(app, "toggle_hud", "Toggle HUD Pill", true, None::<&str>)?;
+    let toggle_hud_item = MenuItem::with_id(
+        app,
+        "toggle_hud",
+        "Toggle HUD Pill (Ctrl+Shift+O)",
+        true,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit // apOgee", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open_item, &toggle_hud_item, &quit_item])?;
 
@@ -135,15 +188,32 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(store.clone())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        toggle_hud_window(app);
+                    }
+                })
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             open_main_window,
+            set_hud_expanded,
             get_live_sessions,
             get_hud_state,
             read_full_step,
+            preview_hook_install,
+            install_hook,
+            uninstall_hook,
+            send_test_hook_ping,
             open_file_in_editor
         ])
         .setup(move |app| {
             setup_tray(app)?;
+            let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO);
+            let _ = app.global_shortcut().register(shortcut);
+            hook_server::start_hook_server(app.handle().clone(), store.clone());
             watcher::start_watcher(app.handle().clone(), store.clone());
             Ok(())
         })

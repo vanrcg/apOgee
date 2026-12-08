@@ -96,10 +96,14 @@ pub struct HudState {
     pub surface: Option<Surface>,
     pub status: SessionStatus,
     pub active_tool: Option<String>,
+    pub model: Option<String>,
+    pub total_tokens: TokenUsage,
     pub subagent_count: usize,
     pub live_session_count: usize,
     pub elapsed_secs: u64,
     pub has_error: bool,
+    pub hook_connected: bool,
+    pub hook_events_count: u64,
 }
 
 impl Default for HudState {
@@ -109,12 +113,37 @@ impl Default for HudState {
             surface: None,
             status: SessionStatus::Idle,
             active_tool: None,
+            model: None,
+            total_tokens: TokenUsage::default(),
             subagent_count: 0,
             live_session_count: 0,
             elapsed_secs: 0,
             has_error: false,
+            hook_connected: false,
+            hook_events_count: 0,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HookEvent {
+    #[serde(alias = "hook_event_name", alias = "type", default)]
+    pub event: String,
+    #[serde(alias = "tool", default)]
+    pub tool_name: Option<String>,
+    #[serde(alias = "conversation_id", alias = "conversationId", default)]
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookPreview {
+    pub installed: bool,
+    pub port: u16,
+    pub settings_path: String,
+    pub hook_script_path: String,
+    pub before_json: String,
+    pub after_json: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
