@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
   Controls,
   ReactFlow,
   ReactFlowProvider,
+  useNodesState,
   useReactFlow,
   type NodeMouseHandler,
   type NodeProps,
+  type OnNodeDrag,
 } from '@xyflow/react';
-import { ArrowsOut, Cpu, FlowArrow, GitFork, Wrench } from '@phosphor-icons/react';
+import { ArrowCounterClockwise, ArrowsOut, FlowArrow } from '@phosphor-icons/react';
 import type { Theme } from '../../hooks/useTheme';
 import {
   buildMultiSessionDag,
@@ -17,9 +19,8 @@ import {
   type LayoutDirection,
   type StatusFilter,
 } from '../../lib/dagBuilder';
+import { applyElasticDrag } from '../../lib/dagForce';
 import type { SessionSnapshot } from '../../types/telemetry';
-import { OrbitalApexGlyph } from '../OrbitalApexGlyph';
-import { StatusDot } from '../StatusDot';
 import { DagDetailDrawer } from './DagDetailDrawer';
 import { DagNodeCard, type ApogeeDagNode } from './DagNodes';
 
@@ -48,6 +49,9 @@ function DagCanvasInner({
   const [selectedNode, setSelectedNode] = useState<DagNodeData | null>(null);
   const [hoveredSessionId, setHoveredSessionId] = useState<string | null>(null);
 
+  const pinnedPositions = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const lastDragPos = useRef<Map<string, { x: number; y: number }>>(new Map());
+
   const toggleCluster = useCallback((clusterId: string) => {
     setExpandedClusters((prev) => {
       const next = new Set(prev);
@@ -57,7 +61,7 @@ function DagCanvasInner({
     });
   }, []);
 
-  const { nodes, edges, clusterIds } = useMemo(
+  const layoutResult = useMemo(
     () =>
       buildMultiSessionDag({
         sessions,
@@ -70,10 +74,65 @@ function DagCanvasInner({
     [sessions, focusedSessionId, expandedClusters, direction, statusFilter, toolQuery]
   );
 
+  const [nodes, setNodes, onNodesChange] = useNodesState<ApogeeDagNode>(
+    layoutResult.nodes as ApogeeDagNode[]
+  );
+
+  // Sync incoming live updates while preserving user-dragged positions
+  useEffect(() => {
+    setNodes(
+      (layoutResult.nodes as ApogeeDagNode[]).map((node) => {
+        const pinned = pinnedPositions.current.get(node.id);
+        return pinned ? { ...node, position: pinned } : node;
+      })
+    );
+  }, [layoutResult.nodes, setNodes]);
+
+  const handleNodeDragStart: OnNodeDrag<ApogeeDagNode> = useCallback((_, node) => {
+    lastDragPos.current.set(node.id, { ...node.position });
+  }, []);
+
+  const handleNodeDrag: OnNodeDrag<ApogeeDagNode> = useCallback(
+    (_, dragged) => {
+      const prev = lastDragPos.current.get(dragged.id) ?? dragged.position;
+      const dx = dragged.position.x - prev.x;
+      const dy = dragged.position.y - prev.y;
+      lastDragPos.current.set(dragged.id, { ...dragged.position });
+      pinnedPositions.current.set(dragged.id, { ...dragged.position });
+
+      if (dx === 0 && dy === 0) return;
+
+      setNodes((curr) => {
+        const relaxed = applyElasticDrag(curr, {
+          draggedId: dragged.id,
+          dx,
+          dy,
+          edges: layoutResult.edges,
+          minDistance: 56,
+        });
+        for (const n of relaxed) {
+          pinnedPositions.current.set(n.id, n.position);
+        }
+        return relaxed;
+      });
+    },
+    [layoutResult.edges, setNodes]
+  );
+
+  const handleNodeDragStop: OnNodeDrag<ApogeeDagNode> = useCallback((_, node) => {
+    pinnedPositions.current.set(node.id, { ...node.position });
+  }, []);
+
+  const handleResetLayout = () => {
+    pinnedPositions.current.clear();
+    setNodes(layoutResult.nodes as ApogeeDagNode[]);
+    void fitView({ duration: 320, padding: 0.25 });
+  };
+
   // Smoothly pan/zoom to the focused session when clicked in the sidebar
   useEffect(() => {
     if (!focusedSessionId) return;
-    const sessionNodeIds = nodes
+    const sessionNodeIds = layoutResult.nodes
       .filter((n) => n.data.sessionId === focusedSessionId)
       .map((n) => ({ id: n.id }));
     if (sessionNodeIds.length > 0) {
@@ -82,9 +141,11 @@ function DagCanvasInner({
   }, [focusedSessionId, fitView]);
 
   const styledEdges = useMemo(() => {
-    if (!hoveredSessionId) return edges;
-    return edges.map((edge) => {
-      const edgeSession = (edge.data as { sessionId?: string; targetSessionId?: string } | undefined);
+    if (!hoveredSessionId) return layoutResult.edges;
+    return layoutResult.edges.map((edge) => {
+      const edgeSession = edge.data as
+        | { sessionId?: string; targetSessionId?: string }
+        | undefined;
       const related =
         edgeSession?.sessionId === hoveredSessionId ||
         edgeSession?.targetSessionId === hoveredSessionId;
@@ -92,12 +153,12 @@ function DagCanvasInner({
         ...edge,
         style: {
           ...edge.style,
-          opacity: related ? 1 : 0.16,
+          opacity: related ? 1 : 0.14,
           transition: 'opacity 180ms ease-out',
         },
       };
     });
-  }, [edges, hoveredSessionId]);
+  }, [layoutResult.edges, hoveredSessionId]);
 
   const nodeTypes = useMemo(
     () => ({
@@ -132,9 +193,12 @@ function DagCanvasInner({
     setHoveredSessionId(null);
   }, []);
 
-  const allExpanded = clusterIds.length > 0 && expandedClusters.size >= clusterIds.length;
+  const allExpanded =
+    layoutResult.clusterIds.length > 0 &&
+    expandedClusters.size >= layoutResult.clusterIds.length;
+
   const handleToggleAll = () => {
-    setExpandedClusters(allExpanded ? new Set() : new Set(clusterIds));
+    setExpandedClusters(allExpanded ? new Set() : new Set(layoutResult.clusterIds));
   };
 
   return (
@@ -172,6 +236,15 @@ function DagCanvasInner({
             </span>
             <button
               type="button"
+              onClick={handleResetLayout}
+              className="font-mono-data flex items-center gap-1 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-ink)]"
+            >
+              <ArrowCounterClockwise size={12} />
+              <span>reset layout</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleToggleAll}
               className="font-mono-data flex items-center gap-1 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-ink)]"
             >
@@ -181,7 +254,10 @@ function DagCanvasInner({
 
             <button
               type="button"
-              onClick={() => setDirection((d) => (d === 'TB' ? 'LR' : 'TB'))}
+              onClick={() => {
+                pinnedPositions.current.clear();
+                setDirection((d) => (d === 'TB' ? 'LR' : 'TB'));
+              }}
               className="font-mono-data flex items-center gap-1 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-ink)]"
             >
               <FlowArrow size={12} />
@@ -193,9 +269,14 @@ function DagCanvasInner({
         <div className="relative flex-1 bg-[var(--bg-canvas)]">
           <ReactFlow
             className={theme}
-            nodes={nodes as ApogeeDagNode[]}
+            nodes={nodes}
             edges={styledEdges}
             nodeTypes={nodeTypes}
+            nodesDraggable
+            onNodesChange={onNodesChange}
+            onNodeDragStart={handleNodeDragStart}
+            onNodeDrag={handleNodeDrag}
+            onNodeDragStop={handleNodeDragStop}
             onNodeClick={handleNodeClick}
             onNodeMouseEnter={handleNodeMouseEnter}
             onNodeMouseLeave={handleNodeMouseLeave}
@@ -213,33 +294,25 @@ function DagCanvasInner({
           </ReactFlow>
 
           <div className="font-mono-data pointer-events-none absolute bottom-3 left-14 z-10 flex items-center gap-3 rounded border border-[var(--border-grid)] bg-[var(--surface-tile)]/95 px-2.5 py-1.5 text-[10px] text-[var(--text-muted)]">
-            <span className="flex items-center gap-1">
-              <OrbitalApexGlyph size={11} />
+            <span className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-[var(--node-root)]" />
               Root
             </span>
-            <span className="flex items-center gap-1">
-              <Cpu size={11} />
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[var(--node-cluster)]" />
               Turn
             </span>
-            <span className="flex items-center gap-1">
-              <Wrench size={11} />
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--node-tool)]" />
               Tool
             </span>
-            <span className="flex items-center gap-1">
-              <GitFork size={11} />
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[var(--node-subagent)]" />
               Subagent
             </span>
             <span className="h-3 w-px bg-[var(--border-grid)]" />
-            <span className="flex items-center gap-1">
-              <StatusDot status="running" />
-              Running
-            </span>
-            <span className="flex items-center gap-1">
-              <StatusDot status="done" />
-              Done
-            </span>
-            <span className="flex items-center gap-1">
-              <StatusDot status="failed" />
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[var(--status-failed)]" />
               Failed
             </span>
           </div>
