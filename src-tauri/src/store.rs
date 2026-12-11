@@ -136,6 +136,7 @@ impl SessionStore {
                     model: None,
                     total_tokens: TokenUsage::default(),
                     subagent_edges: Vec::new(),
+                    profile_tag: crate::configurator::get_or_tag_session_profile(&session_id),
                     steps: Vec::new(),
                 },
                 byte_offset: 0,

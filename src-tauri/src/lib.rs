@@ -1,3 +1,4 @@
+mod configurator;
 mod hook_server;
 mod hook_setup;
 mod model;
@@ -18,6 +19,7 @@ use tauri::{
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+use crate::configurator::{ConfigScope, ConfiguratorState, ExecutionMode};
 use crate::model::{HookEvent, HookPreview, HudState, SessionSnapshot};
 use crate::store::SessionStore;
 
@@ -103,6 +105,49 @@ fn send_test_hook_ping(app: AppHandle, store: State<'_, SessionStore>) -> HudSta
     let next = store.hud_state(now_ms);
     let _ = app.emit("hud:state", &next);
     next
+}
+
+#[tauri::command]
+fn get_configurator_state() -> Result<ConfiguratorState, String> {
+    configurator::get_configurator_state()
+}
+
+#[tauri::command]
+fn set_execution_mode(
+    scope: ConfigScope,
+    workspace_path: Option<String>,
+    mode: ExecutionMode,
+) -> Result<ConfiguratorState, String> {
+    configurator::set_execution_mode(scope, workspace_path, mode)
+}
+
+#[tauri::command]
+fn import_design_system_md(
+    file_name: String,
+    content: String,
+) -> Result<ConfiguratorState, String> {
+    configurator::import_design_system_md(file_name, content)
+}
+
+#[tauri::command]
+fn set_active_design_system(
+    scope: ConfigScope,
+    workspace_path: Option<String>,
+    slug: Option<String>,
+) -> Result<ConfiguratorState, String> {
+    configurator::set_active_design_system(scope, workspace_path, slug)
+}
+
+#[tauri::command]
+fn set_hud_enabled(app: AppHandle, enabled: bool) -> Result<ConfiguratorState, String> {
+    if let Some(hud) = app.get_webview_window("hud") {
+        if enabled {
+            let _ = hud.show();
+        } else {
+            let _ = hud.hide();
+        }
+    }
+    configurator::set_hud_pill_enabled(enabled)
 }
 
 #[tauri::command]
@@ -255,10 +300,20 @@ pub fn run() {
             install_hook,
             uninstall_hook,
             send_test_hook_ping,
-            open_file_in_editor
+            open_file_in_editor,
+            get_configurator_state,
+            set_execution_mode,
+            import_design_system_md,
+            set_active_design_system,
+            set_hud_enabled
         ])
         .setup(move |app| {
             setup_tray(app)?;
+            if !configurator::is_hud_pill_enabled() {
+                if let Some(hud) = app.get_webview_window("hud") {
+                    let _ = hud.hide();
+                }
+            }
             let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO);
             let _ = app.global_shortcut().register(shortcut);
             hook_server::start_hook_server(app.handle().clone(), store.clone());

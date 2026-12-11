@@ -34,6 +34,46 @@ export function TokenTelemetryView({
     [session, allSessions, pricing]
   );
 
+  const profileRows = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        mode: string;
+        designSystem: string;
+        sessions: number;
+        totalTokens: number;
+        totalDurationMs: number;
+        durationCount: number;
+        failedCount: number;
+      }
+    >();
+
+    for (const s of allSessions) {
+      const mode = s.profileTag?.executionMode ?? 'untagged';
+      const ds = s.profileTag?.designSystem ?? '—';
+      const key = `${mode}::${ds}`;
+      const cur = groups.get(key) ?? {
+        mode,
+        designSystem: ds,
+        sessions: 0,
+        totalTokens: 0,
+        totalDurationMs: 0,
+        durationCount: 0,
+        failedCount: 0,
+      };
+      cur.sessions += 1;
+      cur.totalTokens += s.totalTokens.inputTokens + s.totalTokens.outputTokens;
+      if (s.startedAtMs && s.lastActivityMs >= s.startedAtMs) {
+        cur.totalDurationMs += s.lastActivityMs - s.startedAtMs;
+        cur.durationCount += 1;
+      }
+      if (s.status === 'failed') cur.failedCount += 1;
+      groups.set(key, cur);
+    }
+
+    return Array.from(groups.values()).sort((a, b) => b.sessions - a.sessions);
+  }, [allSessions]);
+
   const maxTurnTokens = Math.max(
     1,
     ...telemetry.turns.map((t) => t.inputTokens + t.outputTokens)
@@ -165,6 +205,34 @@ export function TokenTelemetryView({
               </div>
             ))}
           </div>
+        </div>
+      </div>
+
+      <div className="mt-4 rounded border border-[var(--border-grid)] bg-[var(--surface-tile)] p-3">
+        <div className="font-mono-data mb-2 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+          <span>Profile-Tagged Comparison ({allSessions.length} sessions)</span>
+          <span>mode · design system</span>
+        </div>
+        <div className="divide-y divide-[var(--border-grid)]">
+          {profileRows.map((row) => {
+            const avgSecs =
+              row.durationCount > 0
+                ? `${(row.totalDurationMs / row.durationCount / 1000).toFixed(1)}s`
+                : '—';
+            return (
+              <div
+                key={`${row.mode}-${row.designSystem}`}
+                className="font-mono-data grid grid-cols-[110px_1fr_70px_90px_70px_60px] items-center gap-2 py-1.5 text-[11px]"
+              >
+                <span className="font-semibold text-[var(--text-primary)]">{row.mode}</span>
+                <span className="truncate text-[var(--text-secondary)]">{row.designSystem}</span>
+                <span className="text-right text-[var(--text-muted)]">{row.sessions} sess</span>
+                <span className="text-right text-[var(--text-primary)]">{fmtNum(row.totalTokens)} tok</span>
+                <span className="text-right text-[var(--text-muted)]">{avgSecs}</span>
+                <span className="text-right text-[var(--text-muted)]">{row.failedCount} err</span>
+              </div>
+            );
+          })}
         </div>
       </div>
 

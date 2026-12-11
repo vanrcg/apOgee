@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   ArrowsInSimple,
@@ -9,9 +10,11 @@ import {
   Moon,
   Pulse,
   SidebarSimple,
+  SlidersHorizontal,
   Sun,
   X,
 } from '@phosphor-icons/react';
+import { ConfiguratorView } from '../components/configurator/ConfiguratorView';
 import { DagCanvas } from '../components/dag/DagCanvas';
 import { HookBridgeModal } from '../components/hooks/HookBridgeModal';
 import { ForensicInspector } from '../components/inspector/ForensicInspector';
@@ -23,8 +26,9 @@ import { WaterfallView } from '../components/telemetry/WaterfallView';
 import { useHudState } from '../hooks/useHudState';
 import { useLiveSessions } from '../hooks/useLiveSessions';
 import { useTheme } from '../hooks/useTheme';
+import type { ConfiguratorState } from '../types/telemetry';
 
-type ViewId = 'dag' | 'inspector' | 'waterfall' | 'tokens';
+type ViewId = 'dag' | 'inspector' | 'waterfall' | 'tokens' | 'config';
 
 const SIDEBAR_STORAGE_KEY = 'apogee-sidebar';
 
@@ -33,6 +37,7 @@ const NAV_ITEMS: Array<{ id: ViewId; label: string; icon: typeof GitBranch }> = 
   { id: 'inspector', label: 'Inspector', icon: MagnifyingGlass },
   { id: 'waterfall', label: 'Waterfall', icon: Pulse },
   { id: 'tokens', label: 'Tokens', icon: ChartBar },
+  { id: 'config', label: 'Config', icon: SlidersHorizontal },
 ];
 
 export function MainWindow() {
@@ -41,6 +46,7 @@ export function MainWindow() {
   const [showIntro, setShowIntro] = useState(true);
   const [focusedStepIndex, setFocusedStepIndex] = useState<number | null>(null);
   const [hookModalOpen, setHookModalOpen] = useState(false);
+  const [configState, setConfigState] = useState<ConfiguratorState | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
@@ -53,6 +59,12 @@ export function MainWindow() {
 
   const { sessions, selectedSession, setSelectedId, closeSession } = useLiveSessions();
   const hud = useHudState();
+
+  useEffect(() => {
+    invoke<ConfiguratorState>('get_configurator_state')
+      .then(setConfigState)
+      .catch(() => {});
+  }, []);
 
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => {
@@ -118,6 +130,9 @@ export function MainWindow() {
       } else if (e.key === '4') {
         setZenMode(false);
         setActiveView('tokens');
+      } else if (e.key === '5') {
+        setZenMode(false);
+        setActiveView('config');
       } else if ((e.key === 'f' || e.key === 'F') && activeView === 'dag') {
         e.preventDefault();
         setZenMode((z) => !z);
@@ -179,6 +194,20 @@ export function MainWindow() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveView('config')}
+              className="font-mono-data flex items-center gap-1.5 rounded border border-[var(--border-grid)] bg-[var(--surface-box)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-ink)]"
+              title="Open Antigravity Configurator (5)"
+            >
+              <span>mode: {configState?.executionMode ?? 'hybrid'}</span>
+              {configState?.activeDesignSystem && (
+                <span className="text-[var(--text-muted)]">
+                  · {configState.activeDesignSystem}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setHookModalOpen(true)}
@@ -302,7 +331,12 @@ export function MainWindow() {
         )}
 
         <main className="bg-dot-grid flex min-w-0 flex-1 flex-col overflow-hidden">
-          {!selectedSession ? (
+          {activeView === 'config' ? (
+            <ConfiguratorView
+              config={configState}
+              onConfigChange={setConfigState}
+            />
+          ) : !selectedSession ? (
             <div className="flex flex-1 items-center justify-center p-8">
               <div className="w-full max-w-lg rounded border border-[var(--border-ink)] bg-[var(--surface-tile)] p-6">
                 <div className="font-mono-data flex items-center justify-between border-b border-[var(--border-grid)] pb-3 text-xs">

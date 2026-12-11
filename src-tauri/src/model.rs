@@ -72,6 +72,13 @@ pub struct SubagentEdge {
     pub type_name: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileTag {
+    pub execution_mode: String,
+    pub design_system: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSnapshot {
@@ -86,6 +93,7 @@ pub struct SessionSnapshot {
     pub model: Option<String>,
     pub total_tokens: TokenUsage,
     pub subagent_edges: Vec<SubagentEdge>,
+    pub profile_tag: Option<ProfileTag>,
     pub steps: Vec<StepEvent>,
 }
 
@@ -167,6 +175,7 @@ pub struct SessionMeta {
     pub model: Option<String>,
     pub total_tokens: TokenUsage,
     pub subagent_edges: Vec<SubagentEdge>,
+    pub profile_tag: Option<ProfileTag>,
 }
 
 impl SessionMeta {
@@ -183,6 +192,7 @@ impl SessionMeta {
             model: s.model.clone(),
             total_tokens: s.total_tokens.clone(),
             subagent_edges: s.subagent_edges.clone(),
+            profile_tag: s.profile_tag.clone(),
         }
     }
 }

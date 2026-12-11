@@ -37,6 +37,30 @@ export interface SubagentEdge {
   typeName: string | null;
 }
 
+export interface ProfileTag {
+  executionMode: ExecutionMode;
+  designSystem: string | null;
+}
+
+export type ExecutionMode = 'direct' | 'hybrid' | 'pipeline';
+export type ConfigScope = 'global' | 'workspace';
+
+export interface DesignSystemPack {
+  slug: string;
+  name: string;
+  path: string;
+  preview: string;
+  bytes: number;
+}
+
+export interface ConfiguratorState {
+  executionMode: ExecutionMode;
+  activeDesignSystem: string | null;
+  hudPillEnabled: boolean;
+  lastWorkspacePath: string | null;
+  designSystems: DesignSystemPack[];
+}
+
 export interface SessionSnapshot {
   id: string;
   surface: Surface;
@@ -49,6 +73,7 @@ export interface SessionSnapshot {
   model: string | null;
   totalTokens: TokenUsage;
   subagentEdges: SubagentEdge[];
+  profileTag?: ProfileTag | null;
   steps: StepEvent[];
 }
 
@@ -64,6 +89,7 @@ export interface SessionMeta {
   model: string | null;
   totalTokens: TokenUsage;
   subagentEdges: SubagentEdge[];
+  profileTag?: ProfileTag | null;
 }
 
 export interface StepAppendedPayload {
