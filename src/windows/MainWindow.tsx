@@ -10,6 +10,7 @@ import {
   Pulse,
   SidebarSimple,
   Sun,
+  X,
 } from '@phosphor-icons/react';
 import { DagCanvas } from '../components/dag/DagCanvas';
 import { HookBridgeModal } from '../components/hooks/HookBridgeModal';
@@ -50,7 +51,7 @@ export function MainWindow() {
     }
   });
 
-  const { sessions, selectedSession, setSelectedId } = useLiveSessions();
+  const { sessions, selectedSession, setSelectedId, closeSession } = useLiveSessions();
   const hud = useHudState();
 
   const toggleSidebar = useCallback(() => {
@@ -244,14 +245,22 @@ export function MainWindow() {
                 sessions.map((session) => {
                   const isSelected = selectedSession?.id === session.id;
                   return (
-                    <button
+                    <div
                       key={session.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => {
                         setSelectedId(session.id);
                         setFocusedStepIndex(null);
                       }}
-                      className={`flex w-full flex-col gap-1 border-b border-[var(--border-grid)] px-3 py-2.5 text-left transition-colors ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedId(session.id);
+                          setFocusedStepIndex(null);
+                        }
+                      }}
+                      className={`group flex w-full cursor-pointer flex-col gap-1 border-b border-[var(--border-grid)] px-3 py-2.5 text-left transition-colors ${
                         isSelected
                           ? 'bg-[var(--surface-box)]'
                           : 'hover:bg-[var(--surface-box)]/60'
@@ -262,8 +271,20 @@ export function MainWindow() {
                           <StatusDot status={session.status} />
                           {session.id.slice(0, 8)}
                         </span>
-                        <span className="text-[10px] uppercase text-[var(--text-muted)]">
-                          {session.surface}
+                        <span className="flex items-center gap-1.5 text-[10px] uppercase text-[var(--text-muted)]">
+                          <span>{session.surface}</span>
+                          <button
+                            type="button"
+                            aria-label={`Close session ${session.id.slice(0, 8)}`}
+                            title="Close session from visualizer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              closeSession(session.id);
+                            }}
+                            className="rounded p-0.5 text-[var(--text-muted)] opacity-60 transition-opacity hover:bg-[var(--surface-tile)] hover:text-[var(--text-primary)] group-hover:opacity-100"
+                          >
+                            <X size={11} />
+                          </button>
                         </span>
                       </div>
                       <div className="font-mono-data flex items-center justify-between text-[11px] text-[var(--text-muted)]">
@@ -272,7 +293,7 @@ export function MainWindow() {
                         </span>
                         <span>{session.steps.length} steps</span>
                       </div>
-                    </button>
+                    </div>
                   );
                 })
               )}

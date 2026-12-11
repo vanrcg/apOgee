@@ -291,16 +291,12 @@ function DagCanvasInner({
     (_, node) => {
       draggingIdRef.current = null;
       const body = bodiesRef.current.get(node.id);
-      const sample = lastDragSampleRef.current;
       if (body) {
-        body.pinned = false;
+        body.pinned = true;
         body.x = node.position.x;
         body.y = node.position.y;
-        // Impart smooth damped throw/glide momentum on release
-        if (sample) {
-          body.vx = Math.max(-18, Math.min(18, sample.vx));
-          body.vy = Math.max(-18, Math.min(18, sample.vy));
-        }
+        body.vx = 0;
+        body.vy = 0;
       }
       lastDragSampleRef.current = null;
       wakePhysics();

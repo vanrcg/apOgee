@@ -38,7 +38,7 @@ export function ForcesPopover({
           </div>
           <input
             type="range"
-            min={0.004}
+            min={0}
             max={0.05}
             step={0.002}
             value={settings.gravity}

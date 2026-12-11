@@ -13,17 +13,76 @@ interface StepDetailPaneProps {
   step: StepEvent | null;
 }
 
+function hydrateStepFromDisk(base: StepEvent, raw: unknown): StepEvent {
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Record<string, unknown>;
+  const rawCalls = Array.isArray(obj.tool_calls)
+    ? obj.tool_calls
+    : Array.isArray(obj.toolCalls)
+      ? obj.toolCalls
+      : null;
+
+  const toolCalls = rawCalls
+    ? rawCalls
+        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+        .map((c) => ({
+          name: typeof c.name === 'string' ? c.name : 'unknown',
+          args:
+            c.args && typeof c.args === 'object' && !Array.isArray(c.args)
+              ? (c.args as Record<string, unknown>)
+              : {},
+        }))
+    : base.toolCalls;
+
+  return {
+    ...base,
+    thinking: typeof obj.thinking === 'string' ? obj.thinking : base.thinking,
+    content: typeof obj.content === 'string' ? obj.content : base.content,
+    toolCalls,
+  };
+}
+
 export function StepDetailPane({ sessionId, step }: StepDetailPaneProps) {
   const [tab, setTab] = useState<DetailTab>('overview');
   const [fullPayload, setFullPayload] = useState<unknown | null>(null);
   const [loadingFull, setLoadingFull] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const diffs = useMemo(() => (step ? extractStepDiffs(step) : []), [step]);
-  const filePaths = useMemo(() => (step ? extractFilePaths(step) : []), [step]);
-
   useEffect(() => {
     setFullPayload(null);
+    if (!step) return;
+    let cancelled = false;
+    setLoadingFull(true);
+    invoke<unknown>('read_full_step', {
+      sessionId,
+      stepIndex: step.stepIndex,
+    })
+      .then((res) => {
+        if (!cancelled) setFullPayload(res);
+      })
+      .catch(() => {
+        // Keep lightweight step metadata if disk read fails
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingFull(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, step?.stepIndex]);
+
+  const resolvedStep = useMemo(
+    () => (step ? hydrateStepFromDisk(step, fullPayload) : null),
+    [step, fullPayload]
+  );
+
+  const diffs = useMemo(() => (resolvedStep ? extractStepDiffs(resolvedStep) : []), [resolvedStep]);
+  const filePaths = useMemo(
+    () => (resolvedStep ? extractFilePaths(resolvedStep) : []),
+    [resolvedStep]
+  );
+
+  useEffect(() => {
     if (diffs.length > 0) setTab('diff');
     else setTab('overview');
   }, [step?.stepIndex, diffs.length]);
@@ -37,21 +96,6 @@ export function StepDetailPane({ sessionId, step }: StepDetailPaneProps) {
       </div>
     );
   }
-
-  const handleLoadFull = async () => {
-    setLoadingFull(true);
-    try {
-      const res = await invoke<unknown>('read_full_step', {
-        sessionId,
-        stepIndex: step.stepIndex,
-      });
-      setFullPayload(res);
-    } catch (err) {
-      setFullPayload({ error: String(err) });
-    } finally {
-      setLoadingFull(false);
-    }
-  };
 
   const handleCopyStep = async () => {
     await navigator.clipboard.writeText(JSON.stringify(fullPayload ?? step, null, 2));
@@ -136,31 +180,19 @@ export function StepDetailPane({ sessionId, step }: StepDetailPaneProps) {
               </div>
             )}
 
-            {step.content && (
+            {resolvedStep?.content && (
               <pre className="font-mono-data whitespace-pre-wrap rounded border border-[var(--border-grid)] bg-[var(--surface-box)] p-3 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                {step.content}
+                {resolvedStep.content}
               </pre>
             )}
 
-            {step.toolCalls.map((tc, i) => (
+            {(resolvedStep?.toolCalls ?? step.toolCalls).map((tc, i) => (
               <JsonTree key={`${tc.name}-${i}`} label={`tool_call: ${tc.name}`} data={tc.args} />
             ))}
 
-            {step.truncatedFields.length > 0 && (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => void handleLoadFull()}
-                  disabled={loadingFull}
-                  className="font-mono-data rounded border border-[var(--border-strong)] bg-[var(--surface-box)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] hover:bg-[var(--surface-box-hover)]"
-                >
-                  {loadingFull
-                    ? 'reading transcript_full.jsonl...'
-                    : `load full payload (${step.truncatedFields.join(', ')})`}
-                </button>
-                {fullPayload !== null && (
-                  <JsonTree label="transcript_full.jsonl" data={fullPayload} />
-                )}
+            {loadingFull && (
+              <div className="font-mono-data text-[11px] text-[var(--text-muted)]">
+                loading full step payload from disk...
               </div>
             )}
           </>
@@ -170,7 +202,7 @@ export function StepDetailPane({ sessionId, step }: StepDetailPaneProps) {
         {tab === 'diff' && <FileDiffView blocks={diffs} />}
         {tab === 'thinking' && (
           <pre className="font-mono-data whitespace-pre-wrap rounded border border-[var(--border-grid)] bg-[var(--surface-box)] p-3 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            {step.thinking ?? 'No thinking block recorded for this step.'}
+            {resolvedStep?.thinking ?? 'No thinking block recorded for this step.'}
           </pre>
         )}
       </div>

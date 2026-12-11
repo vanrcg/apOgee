@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -11,6 +12,7 @@ use crate::model::StepAppendedPayload;
 use crate::store::SessionStore;
 
 const SURFACES: [&str; 3] = ["antigravity-cli", "antigravity", "antigravity-ide"];
+const DEBOUNCE_WINDOW: Duration = Duration::from_millis(150);
 
 fn brain_roots() -> Vec<PathBuf> {
     let Some(home) = dirs::home_dir() else {
@@ -21,6 +23,23 @@ fn brain_roots() -> Vec<PathBuf> {
         .map(|s| home.join(".gemini").join(s).join("brain"))
         .filter(|p| p.exists())
         .collect()
+}
+
+fn emit_ingest_result(app: &AppHandle, store: &SessionStore, path: &PathBuf, now_ms: i64) {
+    if let Some(result) = store.ingest_transcript_path(path, now_ms) {
+        let session_id = result.meta.id.clone();
+        let _ = app.emit("session:meta", &result.meta);
+        for step in result.appended_steps {
+            let _ = app.emit(
+                "step:appended",
+                &StepAppendedPayload {
+                    session_id: session_id.clone(),
+                    step,
+                },
+            );
+        }
+        let _ = app.emit("hud:state", &store.hud_state(now_ms));
+    }
 }
 
 pub fn start_watcher(app: AppHandle, store: SessionStore) {
@@ -34,10 +53,13 @@ pub fn start_watcher(app: AppHandle, store: SessionStore) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(10));
         let now_ms = Utc::now().timestamp_millis();
-        let changed = store_tick.refresh_statuses(now_ms);
-        if !changed.is_empty() {
-            for snapshot in changed {
-                let _ = app_tick.emit("session:updated", &snapshot);
+        let refresh = store_tick.refresh_statuses(now_ms);
+        if !refresh.updated.is_empty() || !refresh.evicted_ids.is_empty() {
+            for meta in refresh.updated {
+                let _ = app_tick.emit("session:meta", &meta);
+            }
+            for id in refresh.evicted_ids {
+                let _ = app_tick.emit("session:removed", &id);
             }
             let _ = app_tick.emit("hud:state", &store_tick.hud_state(now_ms));
         }
@@ -53,37 +75,50 @@ pub fn start_watcher(app: AppHandle, store: SessionStore) {
             let _ = watcher.watch(&root, RecursiveMode::Recursive);
         }
 
-        for event_res in rx {
-            let Ok(event) = event_res else {
-                continue;
+        let mut pending: HashMap<PathBuf, Instant> = HashMap::new();
+
+        loop {
+            let msg = if pending.is_empty() {
+                rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else {
+                rx.recv_timeout(DEBOUNCE_WINDOW)
             };
-            if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
-                continue;
+
+            match msg {
+                Ok(Ok(event)) => {
+                    if matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
+                        let now = Instant::now();
+                        for path in event.paths {
+                            let is_transcript = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .map(|n| n == "transcript.jsonl")
+                                .unwrap_or(false);
+                            if is_transcript {
+                                pending.insert(path, now);
+                            }
+                        }
+                    }
+                }
+                Ok(Err(_)) => {}
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
             }
 
-            let now_ms = Utc::now().timestamp_millis();
-            for path in event.paths {
-                let is_transcript = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n == "transcript.jsonl")
-                    .unwrap_or(false);
-                if !is_transcript {
-                    continue;
-                }
+            if !pending.is_empty() {
+                let now = Instant::now();
+                let ready: Vec<PathBuf> = pending
+                    .iter()
+                    .filter(|(_, ts)| now.duration_since(**ts) >= DEBOUNCE_WINDOW)
+                    .map(|(p, _)| p.clone())
+                    .collect();
 
-                if let Some(result) = store.ingest_transcript_path(&path, now_ms) {
-                    let _ = app.emit("session:updated", &result.snapshot);
-                    for step in result.appended_steps {
-                        let _ = app.emit(
-                            "step:appended",
-                            &StepAppendedPayload {
-                                session_id: result.snapshot.id.clone(),
-                                step,
-                            },
-                        );
+                if !ready.is_empty() {
+                    let now_ms = Utc::now().timestamp_millis();
+                    for path in ready {
+                        pending.remove(&path);
+                        emit_ingest_result(&app, &store, &path, now_ms);
                     }
-                    let _ = app.emit("hud:state", &store.hud_state(now_ms));
                 }
             }
         }

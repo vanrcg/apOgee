@@ -65,6 +65,16 @@ fn read_full_step(
 }
 
 #[tauri::command]
+fn close_session(app: AppHandle, store: State<'_, SessionStore>, session_id: String) -> bool {
+    let removed = store.close_session(&session_id);
+    if removed {
+        let _ = app.emit("session:removed", &session_id);
+        let _ = app.emit("hud:state", &store.hud_state(Utc::now().timestamp_millis()));
+    }
+    removed
+}
+
+#[tauri::command]
 fn preview_hook_install() -> Result<HookPreview, String> {
     hook_setup::preview_hook_install()
 }
@@ -240,6 +250,7 @@ pub fn run() {
             get_live_sessions,
             get_hud_state,
             read_full_step,
+            close_session,
             preview_hook_install,
             install_hook,
             uninstall_hook,

@@ -1,14 +1,48 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { SessionSnapshot } from '../types/telemetry';
+import type {
+  SessionMeta,
+  SessionSnapshot,
+  StepAppendedPayload,
+} from '../types/telemetry';
 
-function upsertSession(
+const MAX_STEPS_IN_MEMORY = 500;
+
+function sortSessions(list: SessionSnapshot[]): SessionSnapshot[] {
+  return [...list].sort((a, b) => b.lastActivityMs - a.lastActivityMs);
+}
+
+function upsertMeta(
   prev: SessionSnapshot[],
-  next: SessionSnapshot
+  meta: SessionMeta
 ): SessionSnapshot[] {
-  const filtered = prev.filter((item) => item.id !== next.id);
-  return [next, ...filtered].sort((a, b) => b.lastActivityMs - a.lastActivityMs);
+  const existing = prev.find((item) => item.id === meta.id);
+  const next: SessionSnapshot = {
+    ...meta,
+    steps: existing ? existing.steps : [],
+  };
+  return sortSessions([next, ...prev.filter((item) => item.id !== meta.id)]);
+}
+
+function appendStep(
+  prev: SessionSnapshot[],
+  payload: StepAppendedPayload
+): SessionSnapshot[] {
+  const idx = prev.findIndex((item) => item.id === payload.sessionId);
+  if (idx === -1) return prev;
+  const target = prev[idx];
+  const exists = target.steps.some((s) => s.stepIndex === payload.step.stepIndex);
+  if (exists) return prev;
+  const combined = [...target.steps, payload.step];
+  const bounded =
+    combined.length > MAX_STEPS_IN_MEMORY
+      ? combined.slice(combined.length - MAX_STEPS_IN_MEMORY)
+      : combined;
+  const updated: SessionSnapshot = { ...target, steps: bounded };
+  const next = [...prev];
+  next[idx] = updated;
+  return next;
 }
 
 export function useLiveSessions() {
@@ -28,21 +62,41 @@ export function useLiveSessions() {
       })
       .catch(() => {});
 
-    const unlistenPromise = listen<SessionSnapshot>('session:updated', (event) => {
+    const unlistenMeta = listen<SessionMeta>('session:meta', (event) => {
       if (!active) return;
-      const updated = event.payload;
-      setSessions((prev) => upsertSession(prev, updated));
-      setSelectedId((curr) => curr ?? updated.id);
+      const meta = event.payload;
+      setSessions((prev) => upsertMeta(prev, meta));
+      setSelectedId((curr) => curr ?? meta.id);
+    });
+
+    const unlistenStep = listen<StepAppendedPayload>('step:appended', (event) => {
+      if (!active) return;
+      setSessions((prev) => appendStep(prev, event.payload));
+    });
+
+    const unlistenRemoved = listen<string>('session:removed', (event) => {
+      if (!active) return;
+      const removedId = event.payload;
+      setSessions((prev) => prev.filter((item) => item.id !== removedId));
+      setSelectedId((curr) => (curr === removedId ? null : curr));
     });
 
     return () => {
       active = false;
-      void unlistenPromise.then((fn) => fn());
+      void unlistenMeta.then((fn) => fn());
+      void unlistenStep.then((fn) => fn());
+      void unlistenRemoved.then((fn) => fn());
     };
+  }, []);
+
+  const closeSession = useCallback((sessionId: string) => {
+    setSessions((prev) => prev.filter((item) => item.id !== sessionId));
+    setSelectedId((curr) => (curr === sessionId ? null : curr));
+    void invoke('close_session', { sessionId }).catch(() => {});
   }, []);
 
   const selectedSession =
     sessions.find((s) => s.id === selectedId) ?? sessions[0] ?? null;
 
-  return { sessions, selectedSession, selectedId, setSelectedId };
+  return { sessions, selectedSession, selectedId, setSelectedId, closeSession };
 }

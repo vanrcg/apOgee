@@ -33,7 +33,7 @@ export interface ForceStepConfig extends Partial<ForceSettings> {
 const FORCES_STORAGE_KEY = 'apogee-forces';
 
 export const DEFAULT_FORCE_SETTINGS: ForceSettings = {
-  gravity: 0.018,
+  gravity: 0.004,
   repulsion: 1800,
   linkScale: 1.0,
 };

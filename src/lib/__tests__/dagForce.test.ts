@@ -9,13 +9,26 @@ describe('stepForceSimulation', () => {
     ];
 
     for (let i = 0; i < 30; i++) {
-      stepForceSimulation(bodies, []);
+      stepForceSimulation(bodies, [], { gravity: 0.018 });
     }
 
     expect(bodies[0].x).toBeGreaterThan(200);
     expect(bodies[0].x).toBeLessThan(320);
     expect(bodies[1].x).toBeLessThan(-200);
     expect(bodies[1].x).toBeGreaterThan(-320);
+  });
+
+  it('allows zero-gravity free placement without pulling toward anchors', () => {
+    const bodies: ForceBody[] = [
+      { id: 'a', x: 500, y: 120, vx: 0, vy: 0, anchorX: 0, anchorY: 0 },
+    ];
+
+    for (let i = 0; i < 30; i++) {
+      stepForceSimulation(bodies, [], { gravity: 0 });
+    }
+
+    expect(bodies[0].x).toBe(500);
+    expect(bodies[0].y).toBe(120);
   });
 
   it('pulls connected nodes together with link springs and separates overlapping nodes via repulsion', () => {

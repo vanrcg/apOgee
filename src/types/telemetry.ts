@@ -52,6 +52,25 @@ export interface SessionSnapshot {
   steps: StepEvent[];
 }
 
+export interface SessionMeta {
+  id: string;
+  surface: Surface;
+  transcriptPath: string;
+  fullTranscriptPath: string;
+  status: SessionStatus;
+  lastActivityMs: number;
+  startedAtMs: number | null;
+  activeTool: string | null;
+  model: string | null;
+  totalTokens: TokenUsage;
+  subagentEdges: SubagentEdge[];
+}
+
+export interface StepAppendedPayload {
+  sessionId: string;
+  step: StepEvent;
+}
+
 export interface HudState {
   activeSessionId: string | null;
   surface: Surface | null;

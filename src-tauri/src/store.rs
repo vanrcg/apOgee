@@ -7,16 +7,21 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::model::{
-    HookEvent, HudState, SessionSnapshot, SessionStatus, StepEvent, Surface, TokenUsage,
+    HookEvent, HudState, SessionMeta, SessionSnapshot, SessionStatus, StepEvent, Surface,
+    TokenUsage,
 };
 use crate::parser::{
     classify_session_status, compute_step_durations, extract_subagent_edges, parse_jsonl_chunk,
     read_full_step_line,
 };
 
+pub const MAX_STEPS_IN_MEMORY: usize = 500;
+pub const TERMINATED_EVICTION_GRACE_MS: i64 = 300_000;
+
 struct SessionRecord {
     snapshot: SessionSnapshot,
     byte_offset: u64,
+    terminated_at_ms: Option<i64>,
 }
 
 #[derive(Default)]
@@ -35,8 +40,21 @@ struct StoreState {
 }
 
 pub struct IngestResult {
-    pub snapshot: SessionSnapshot,
+    pub meta: SessionMeta,
     pub appended_steps: Vec<StepEvent>,
+}
+
+pub struct RefreshResult {
+    pub updated: Vec<SessionMeta>,
+    pub evicted_ids: Vec<String>,
+}
+
+fn strip_step_payload(step: &mut StepEvent) {
+    step.thinking = None;
+    step.content = None;
+    for tc in &mut step.tool_calls {
+        tc.args = Value::Null;
+    }
 }
 
 #[derive(Clone, Default)]
@@ -121,12 +139,15 @@ impl SessionStore {
                     steps: Vec::new(),
                 },
                 byte_offset: 0,
+                terminated_at_ms: None,
             });
 
         if file_len < record.byte_offset {
             record.byte_offset = 0;
             record.snapshot.steps.clear();
+            record.snapshot.subagent_edges.clear();
             record.snapshot.total_tokens = TokenUsage::default();
+            record.terminated_at_ms = None;
         }
 
         if file_len == record.byte_offset {
@@ -137,7 +158,7 @@ impl SessionStore {
         let mut buf = Vec::with_capacity((file_len - record.byte_offset) as usize);
         file.read_to_end(&mut buf).ok()?;
 
-        let (new_steps, consumed) = parse_jsonl_chunk(&buf);
+        let (mut new_steps, consumed) = parse_jsonl_chunk(&buf);
         if consumed == 0 {
             return None;
         }
@@ -159,40 +180,69 @@ impl SessionStore {
             }
         }
 
+        // Extract subagent edges before stripping tool_calls.args
+        let new_edges = extract_subagent_edges(&record.snapshot.id, &new_steps);
+        for edge in new_edges {
+            if !record.snapshot.subagent_edges.contains(&edge) {
+                record.snapshot.subagent_edges.push(edge);
+            }
+        }
+
+        for step in &mut new_steps {
+            strip_step_payload(step);
+        }
+
         record.snapshot.steps.extend(new_steps.iter().cloned());
         compute_step_durations(&mut record.snapshot.steps);
-        record.snapshot.subagent_edges =
-            extract_subagent_edges(&record.snapshot.id, &record.snapshot.steps);
+        if record.snapshot.steps.len() > MAX_STEPS_IN_MEMORY {
+            let excess = record.snapshot.steps.len() - MAX_STEPS_IN_MEMORY;
+            record.snapshot.steps.drain(..excess);
+        }
+
+        // Sync computed durations back into appended_steps
+        let tail_start = record.snapshot.steps.len().saturating_sub(new_steps.len());
+        let appended_steps = record.snapshot.steps[tail_start..].to_vec();
+
         record.snapshot.last_activity_ms = now_ms;
 
         let (status, active_tool) =
             classify_session_status(&record.snapshot.steps, now_ms, now_ms);
         record.snapshot.status = status;
         record.snapshot.active_tool = active_tool;
+        if matches!(status, SessionStatus::Done | SessionStatus::Failed) {
+            record.terminated_at_ms.get_or_insert(now_ms);
+        } else {
+            record.terminated_at_ms = None;
+        }
 
-        let result_snapshot = record.snapshot.clone();
+        let meta = SessionMeta::from_snapshot(&record.snapshot);
         // Transcript commit reconciles any older ephemeral hook tool overlay
         if status == SessionStatus::Done {
             guard.hook.active_tool = None;
         }
 
         Some(IngestResult {
-            snapshot: result_snapshot,
-            appended_steps: new_steps,
+            meta,
+            appended_steps,
         })
     }
 
-    pub fn refresh_statuses(&self, now_ms: i64) -> Vec<SessionSnapshot> {
+    pub fn refresh_statuses(&self, now_ms: i64) -> RefreshResult {
         let Ok(mut guard) = self.inner.lock() else {
-            return Vec::new();
+            return RefreshResult {
+                updated: Vec::new(),
+                evicted_ids: Vec::new(),
+            };
         };
 
         if now_ms.saturating_sub(guard.hook.last_event_ms) > 45_000 {
             guard.hook.active_tool = None;
         }
 
-        let mut changed = Vec::new();
-        for record in guard.sessions.values_mut() {
+        let mut updated = Vec::new();
+        let mut evicted_ids = Vec::new();
+
+        for (id, record) in guard.sessions.iter_mut() {
             let (next_status, next_tool) = classify_session_status(
                 &record.snapshot.steps,
                 record.snapshot.last_activity_ms,
@@ -201,10 +251,42 @@ impl SessionStore {
             if next_status != record.snapshot.status || next_tool != record.snapshot.active_tool {
                 record.snapshot.status = next_status;
                 record.snapshot.active_tool = next_tool;
-                changed.push(record.snapshot.clone());
+                if matches!(next_status, SessionStatus::Done | SessionStatus::Failed) {
+                    record.terminated_at_ms.get_or_insert(now_ms);
+                } else {
+                    record.terminated_at_ms = None;
+                }
+                updated.push(SessionMeta::from_snapshot(&record.snapshot));
+            } else if matches!(
+                record.snapshot.status,
+                SessionStatus::Done | SessionStatus::Failed
+            ) {
+                record.terminated_at_ms.get_or_insert(now_ms);
+            }
+
+            if let Some(term_ms) = record.terminated_at_ms {
+                if now_ms.saturating_sub(term_ms) >= TERMINATED_EVICTION_GRACE_MS {
+                    evicted_ids.push(id.clone());
+                }
             }
         }
-        changed
+
+        for id in &evicted_ids {
+            guard.sessions.remove(id);
+        }
+        updated.retain(|m| !evicted_ids.contains(&m.id));
+
+        RefreshResult {
+            updated,
+            evicted_ids,
+        }
+    }
+
+    pub fn close_session(&self, session_id: &str) -> bool {
+        let Ok(mut guard) = self.inner.lock() else {
+            return false;
+        };
+        guard.sessions.remove(session_id).is_some()
     }
 
     pub fn list_snapshots(&self) -> Vec<SessionSnapshot> {
@@ -289,15 +371,111 @@ impl SessionStore {
     }
 
     pub fn read_full_step(&self, session_id: &str, step_index: u64) -> Result<Value, String> {
-        let full_path = {
+        let (full_path, compact_path) = {
             let guard = self.inner.lock().map_err(|_| "Session store poisoned")?;
             let record = guard
                 .sessions
                 .get(session_id)
                 .ok_or_else(|| format!("Unknown live session: {}", session_id))?;
-            PathBuf::from(&record.snapshot.full_transcript_path)
+            (
+                PathBuf::from(&record.snapshot.full_transcript_path),
+                PathBuf::from(&record.snapshot.transcript_path),
+            )
         };
 
-        read_full_step_line(&full_path, step_index)
+        if full_path.exists() {
+            if let Ok(val) = read_full_step_line(&full_path, step_index) {
+                return Ok(val);
+            }
+        }
+        read_full_step_line(&compact_path, step_index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn make_temp_transcript(session_id: &str, lines: &[String]) -> PathBuf {
+        let base = std::env::temp_dir()
+            .join("apogee_store_tests")
+            .join(session_id)
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("brain")
+            .join(session_id);
+        std::fs::create_dir_all(&base).unwrap();
+        let path = base.join("transcript.jsonl");
+        let mut f = File::create(&path).unwrap();
+        for line in lines {
+            writeln!(f, "{}", line).unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn strips_heavy_fields_caps_steps_and_lazy_loads_from_transcript() {
+        let sid = format!("test-cap-{}", std::process::id());
+        let mut lines = Vec::new();
+        for i in 0..505u64 {
+            lines.push(format!(
+                "{{\"step_index\":{},\"source\":\"MODEL\",\"type\":\"TOOL_CALL\",\"status\":\"DONE\",\"thinking\":\"secret-thought-{}\",\"content\":\"body-{}\",\"input_tokens\":10,\"output_tokens\":5,\"tool_calls\":[{{\"name\":\"read_file\",\"args\":{{\"Path\":\"a.rs\"}}}}]}}",
+                i, i, i
+            ));
+        }
+        let path = make_temp_transcript(&sid, &lines);
+        let store = SessionStore::default();
+        let res = store.ingest_transcript_path(&path, 1_000).unwrap();
+
+        assert_eq!(res.meta.total_tokens.input_tokens, 5050);
+        assert_eq!(res.meta.total_tokens.output_tokens, 2525);
+
+        let snapshots = store.list_snapshots();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].steps.len(), MAX_STEPS_IN_MEMORY);
+        assert_eq!(snapshots[0].steps[0].step_index, 5);
+        assert!(snapshots[0].steps[0].thinking.is_none());
+        assert!(snapshots[0].steps[0].content.is_none());
+        assert_eq!(snapshots[0].steps[0].tool_calls[0].args, Value::Null);
+
+        let full = store.read_full_step(&sid, 2).unwrap();
+        assert_eq!(full["thinking"], "secret-thought-2");
+
+        let _ = std::fs::remove_dir_all(
+            std::env::temp_dir()
+                .join("apogee_store_tests")
+                .join(&sid),
+        );
+    }
+
+    #[test]
+    fn evicts_terminated_sessions_after_grace_and_supports_manual_close() {
+        let sid = format!("test-evict-{}", std::process::id());
+        let lines = vec![
+            "{\"step_index\":0,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"done\"}".to_string(),
+        ];
+        let path = make_temp_transcript(&sid, &lines);
+        let store = SessionStore::default();
+        store.ingest_transcript_path(&path, 1_000).unwrap();
+
+        let r1 = store.refresh_statuses(1_000 + 60_000);
+        assert!(r1.evicted_ids.is_empty());
+
+        let r2 = store.refresh_statuses(1_000 + TERMINATED_EVICTION_GRACE_MS);
+        assert_eq!(r2.evicted_ids, vec![sid.clone()]);
+        assert!(store.list_snapshots().is_empty());
+
+        // Re-ingest and test manual close
+        store.ingest_transcript_path(&path, 2_000).unwrap();
+        assert!(store.close_session(&sid));
+        assert!(!store.close_session(&sid));
+        assert!(store.list_snapshots().is_empty());
+
+        let _ = std::fs::remove_dir_all(
+            std::env::temp_dir()
+                .join("apogee_store_tests")
+                .join(&sid),
+        );
     }
 }

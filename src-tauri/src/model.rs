@@ -152,3 +152,37 @@ pub struct StepAppendedPayload {
     pub session_id: String,
     pub step: StepEvent,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMeta {
+    pub id: String,
+    pub surface: Surface,
+    pub transcript_path: String,
+    pub full_transcript_path: String,
+    pub status: SessionStatus,
+    pub last_activity_ms: i64,
+    pub started_at_ms: Option<i64>,
+    pub active_tool: Option<String>,
+    pub model: Option<String>,
+    pub total_tokens: TokenUsage,
+    pub subagent_edges: Vec<SubagentEdge>,
+}
+
+impl SessionMeta {
+    pub fn from_snapshot(s: &SessionSnapshot) -> Self {
+        Self {
+            id: s.id.clone(),
+            surface: s.surface,
+            transcript_path: s.transcript_path.clone(),
+            full_transcript_path: s.full_transcript_path.clone(),
+            status: s.status,
+            last_activity_ms: s.last_activity_ms,
+            started_at_ms: s.started_at_ms,
+            active_tool: s.active_tool.clone(),
+            model: s.model.clone(),
+            total_tokens: s.total_tokens.clone(),
+            subagent_edges: s.subagent_edges.clone(),
+        }
+    }
+}
