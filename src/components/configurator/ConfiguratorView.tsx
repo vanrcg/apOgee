@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { motion } from 'motion/react';
+import { SPRING_BOUNCY } from '../../lib/motion';
 import {
   Check,
   EyeSlash,
@@ -175,30 +177,46 @@ export function ConfiguratorView({
           </div>
 
           <div className="flex items-center gap-1 rounded border border-[var(--border-grid)] bg-[var(--surface-tile)] p-1">
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.96 }}
               onClick={() => setScope('global')}
-              className={`font-mono-data flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors ${
+              className={`font-mono-data relative flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors ${
                 scope === 'global'
-                  ? 'bg-[var(--surface-box)] text-[var(--text-primary)]'
+                  ? 'text-[var(--text-primary)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Globe size={13} />
-              <span>Global (~/.gemini)</span>
-            </button>
-            <button
+              {scope === 'global' && (
+                <motion.span
+                  layoutId="config-scope-pill"
+                  transition={SPRING_BOUNCY}
+                  className="absolute inset-0 rounded bg-[var(--surface-box)]"
+                />
+              )}
+              <Globe size={13} className="relative z-10" />
+              <span className="relative z-10">Global (~/.gemini)</span>
+            </motion.button>
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.96 }}
               onClick={() => setScope('workspace')}
-              className={`font-mono-data flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors ${
+              className={`font-mono-data relative flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors ${
                 scope === 'workspace'
-                  ? 'bg-[var(--surface-box)] text-[var(--text-primary)]'
+                  ? 'text-[var(--text-primary)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <FolderOpen size={13} />
-              <span>Workspace</span>
-            </button>
+              {scope === 'workspace' && (
+                <motion.span
+                  layoutId="config-scope-pill"
+                  transition={SPRING_BOUNCY}
+                  className="absolute inset-0 rounded bg-[var(--surface-box)]"
+                />
+              )}
+              <FolderOpen size={13} className="relative z-10" />
+              <span className="relative z-10">Workspace</span>
+            </motion.button>
           </div>
         </div>
 
@@ -245,10 +263,13 @@ export function ConfiguratorView({
             {MODE_OPTIONS.map((opt) => {
               const selected = activeMode === opt.id;
               return (
-                <button
+                <motion.button
                   key={opt.id}
                   type="button"
                   disabled={busy}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.98 }}
+                  transition={SPRING_BOUNCY}
                   onClick={() => handleModeSelect(opt.id)}
                   className={`flex flex-col items-start rounded border p-3 text-left transition-colors ${
                     selected
@@ -267,7 +288,7 @@ export function ConfiguratorView({
                   <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
                     {opt.summary}
                   </p>
-                </button>
+                </motion.button>
               );
             })}
           </div>

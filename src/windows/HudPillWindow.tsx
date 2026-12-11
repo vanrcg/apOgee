@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, PhysicalPosition } from '@tauri-apps/api/window';
 import { ArrowUpRight } from '@phosphor-icons/react';
+import { AnimatePresence, motion } from 'motion/react';
+import { SPRING_BOUNCY, SPRING_SNAPPY } from '../lib/motion';
 import { OrbitalApexGlyph } from '../components/OrbitalApexGlyph';
 import { StatusDot } from '../components/StatusDot';
 import { useHudState } from '../hooks/useHudState';
@@ -77,9 +79,11 @@ export function HudPillWindow() {
       onMouseLeave={() => handleHover(false)}
       className="flex h-full w-full items-start justify-center p-1 select-none"
     >
-      <div
+      <motion.div
+        layout
+        transition={SPRING_BOUNCY}
         onMouseDown={handleDragStart}
-        className={`flex w-full cursor-grab flex-col justify-between border bg-[var(--surface-tile)] px-3 text-[var(--text-primary)] shadow-[0_8px_24px_rgba(0,0,0,0.20)] transition-all active:cursor-grabbing ${
+        className={`flex w-full cursor-grab flex-col justify-between border bg-[var(--surface-tile)] px-3 text-[var(--text-primary)] shadow-[0_8px_24px_rgba(0,0,0,0.20)] active:cursor-grabbing ${
           expanded ? 'h-[98px] rounded-xl py-2.5' : 'h-8 rounded-full py-0'
         } ${
           hud.hasError ? 'border-[var(--status-failed)]' : 'border-[var(--border-ink)]'
@@ -126,32 +130,41 @@ export function HudPillWindow() {
           </button>
         </div>
 
-        {expanded && (
-          <div className="font-mono-data flex items-center justify-between border-t border-[var(--border-grid)] pt-2 text-[10px] text-[var(--text-muted)]">
-            <div className="min-w-0 space-y-0.5">
-              <div className="truncate text-[var(--text-secondary)]">
-                {hud.activeSessionId
-                  ? `${hud.activeSessionId.slice(0, 8)} · ${hud.model ?? 'agent'}`
-                  : 'Ctrl+Shift+O to toggle HUD'}
-              </div>
-              <div>
-                {fmtTok(hud.totalTokens.inputTokens)} in ·{' '}
-                {fmtTok(hud.totalTokens.outputTokens)} out · hook:{' '}
-                {hud.hookConnected ? `ok (${hud.hookEventsCount})` : 'off'}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={handleOpenMain}
-              className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--text-primary)] px-2 py-1 text-[10px] text-[var(--bg-canvas)] hover:opacity-90"
+        <AnimatePresence>
+          {expanded && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={SPRING_SNAPPY}
+              className="font-mono-data flex items-center justify-between border-t border-[var(--border-grid)] pt-2 text-[10px] text-[var(--text-muted)]"
             >
-              inspect →
-            </button>
-          </div>
-        )}
-      </div>
+              <div className="min-w-0 space-y-0.5">
+                <div className="truncate text-[var(--text-secondary)]">
+                  {hud.activeSessionId
+                    ? `${hud.activeSessionId.slice(0, 8)} · ${hud.model ?? 'agent'}`
+                    : 'Ctrl+Shift+O to toggle HUD'}
+                </div>
+                <div>
+                  {fmtTok(hud.totalTokens.inputTokens)} in ·{' '}
+                  {fmtTok(hud.totalTokens.outputTokens)} out · hook:{' '}
+                  {hud.hookConnected ? `ok (${hud.hookEventsCount})` : 'off'}
+                </div>
+              </div>
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={handleOpenMain}
+                className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--text-primary)] px-2 py-1 text-[10px] text-[var(--bg-canvas)] hover:opacity-90"
+              >
+                inspect →
+              </motion.button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
     </div>
   );
 }

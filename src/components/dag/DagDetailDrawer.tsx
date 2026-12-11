@@ -1,5 +1,7 @@
 import { ArrowRight, GitFork, X } from '@phosphor-icons/react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { DagNodeData } from '../../lib/dagBuilder';
+import { SPRING_BOUNCY } from '../../lib/motion';
 import { StatusDot } from '../StatusDot';
 
 interface DagDetailDrawerProps {
@@ -15,10 +17,17 @@ export function DagDetailDrawer({
   onInspectStep,
   onSelectSession,
 }: DagDetailDrawerProps) {
-  if (!node) return null;
-
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-[var(--border-grid)] bg-[var(--surface-tile)]">
+    <AnimatePresence>
+      {node && (
+        <motion.aside
+          key={node.sessionId + '-' + node.stepIndex}
+          initial={{ width: 0, opacity: 0, x: 24 }}
+          animate={{ width: 320, opacity: 1, x: 0 }}
+          exit={{ width: 0, opacity: 0, x: 24 }}
+          transition={SPRING_BOUNCY}
+          className="flex shrink-0 flex-col overflow-hidden border-l border-[var(--border-grid)] bg-[var(--surface-tile)]"
+        >
       <div className="flex items-center justify-between border-b border-[var(--border-grid)] px-3.5 py-2.5">
         <div className="font-mono-data flex min-w-0 items-center gap-2 text-xs font-medium">
           <StatusDot status={node.status} />
@@ -90,15 +99,18 @@ export function DagDetailDrawer({
           </button>
         )}
 
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.97 }}
           onClick={() => onInspectStep(node.stepIndex)}
           className="font-mono-data flex w-full items-center justify-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--text-primary)] px-3 py-1.5 text-xs text-[var(--bg-canvas)] transition-opacity hover:opacity-90"
         >
           <span>Inspect in Inspector</span>
           <ArrowRight size={13} />
-        </button>
+        </motion.button>
       </div>
-    </aside>
+        </motion.aside>
+      )}
+    </AnimatePresence>
   );
 }

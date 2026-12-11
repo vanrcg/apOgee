@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowCounterClockwise, SlidersHorizontal } from '@phosphor-icons/react';
+import { motion } from 'motion/react';
+import { SPRING_BOUNCY, SPRING_GENTLE } from '../../lib/motion';
 import {
   computeTokenTelemetry,
   loadPricing,
@@ -104,9 +106,13 @@ export function TokenTelemetryView({
           { label: 'output tokens', value: fmtNum(telemetry.totals.outputTokens) },
           { label: 'cache hit', value: `${Math.round(telemetry.cacheHitRatio * 100)}%` },
           { label: 'est. cost', value: `$${telemetry.estimatedUsd.toFixed(4)}` },
-        ].map((kpi) => (
-          <div
+        ].map((kpi, idx) => (
+          <motion.div
             key={kpi.label}
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ ...SPRING_BOUNCY, delay: idx * 0.04 }}
+            whileHover={{ y: -2 }}
             className="rounded border border-[var(--border-grid)] bg-[var(--surface-box)] p-3"
           >
             <div className="font-mono-data text-[10px] text-[var(--text-muted)]">
@@ -115,7 +121,7 @@ export function TokenTelemetryView({
             <div className="font-mono-data mt-1 text-base font-semibold text-[var(--text-primary)]">
               {kpi.value}
             </div>
-          </div>
+          </motion.div>
         ))}
       </div>
 
@@ -144,9 +150,12 @@ export function TokenTelemetryView({
                   title={`#${turn.stepIndex}: ${turn.inputTokens} in, ${turn.cacheReadTokens} cache, ${turn.outputTokens} out`}
                   className="group flex h-full w-6 shrink-0 flex-col justify-end"
                 >
-                  <div
+                  <motion.div
+                    initial={{ scaleY: 0 }}
+                    animate={{ scaleY: 1 }}
+                    transition={SPRING_GENTLE}
                     className="flex w-full flex-col justify-end overflow-hidden rounded-xs border border-[var(--border-ink)] bg-[var(--surface-box)] transition-opacity group-hover:opacity-80"
-                    style={{ height: `${heightPct}%` }}
+                    style={{ height: `${heightPct}%`, transformOrigin: 'bottom center' }}
                   >
                     <div
                       style={{ height: `${outPct}%`, backgroundColor: 'var(--text-primary)' }}
@@ -155,7 +164,7 @@ export function TokenTelemetryView({
                       className="flex-1"
                       style={{ backgroundColor: 'var(--border-ink)' }}
                     />
-                  </div>
+                  </motion.div>
                   <span className="font-mono-data mt-1 text-center text-[9px] text-[var(--text-muted)]">
                     {turn.stepIndex}
                   </span>

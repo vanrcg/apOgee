@@ -1,5 +1,7 @@
 import { ArrowCounterClockwise } from '@phosphor-icons/react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { ForceSettings } from '../../lib/dagForce';
+import { SPRING_BOUNCY } from '../../lib/motion';
 
 interface ForcesPopoverProps {
   open: boolean;
@@ -14,10 +16,17 @@ export function ForcesPopover({
   onChange,
   onReset,
 }: ForcesPopoverProps) {
-  if (!open) return null;
-
   return (
-    <div className="dag-hover-card absolute top-11 right-3 z-30 w-60 rounded border border-[var(--border-ink)] bg-[var(--surface-tile)] p-3 text-[var(--text-primary)] shadow-[0_12px_32px_rgba(0,0,0,0.22)]">
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.92, y: -8 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.94, y: -6 }}
+          transition={SPRING_BOUNCY}
+          style={{ transformOrigin: 'top right' }}
+          className="absolute top-11 right-3 z-30 w-60 rounded border border-[var(--border-ink)] bg-[var(--surface-tile)] p-3 text-[var(--text-primary)] shadow-[0_12px_32px_rgba(0,0,0,0.22)]"
+        >
       <div className="mb-2.5 flex items-center justify-between border-b border-[var(--border-grid)] pb-2">
         <span className="font-mono-data text-[11px] font-medium">Forces</span>
         <button
@@ -85,6 +94,8 @@ export function ForcesPopover({
           />
         </label>
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

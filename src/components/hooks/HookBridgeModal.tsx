@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Lightning, PlugsConnected, X } from '@phosphor-icons/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { computeLineDiff } from '../../lib/lineDiff';
+import { SPRING_BOUNCY } from '../../lib/motion';
 import type { HookPreview, HudState } from '../../types/telemetry';
 
 interface HookBridgeModalProps {
@@ -28,8 +30,6 @@ export function HookBridgeModal({ open, hud, onClose }: HookBridgeModalProps) {
     return computeLineDiff(preview.beforeJson, preview.afterJson);
   }, [preview]);
 
-  if (!open) return null;
-
   const handleToggleInstall = async () => {
     if (!preview) return;
     setBusy(true);
@@ -55,8 +55,22 @@ export function HookBridgeModal({ open, hud, onClose }: HookBridgeModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded border border-[var(--border-ink)] bg-[var(--surface-tile)] text-[var(--text-primary)]">
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.93, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            transition={SPRING_BOUNCY}
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded border border-[var(--border-ink)] bg-[var(--surface-tile)] text-[var(--text-primary)]"
+          >
         <div className="flex items-center justify-between border-b border-[var(--border-grid)] px-4 py-3">
           <div className="font-mono-data flex items-center gap-2 text-xs font-medium">
             <PlugsConnected size={14} />
@@ -154,8 +168,9 @@ export function HookBridgeModal({ open, hud, onClose }: HookBridgeModalProps) {
           >
             close
           </button>
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.96 }}
             disabled={!preview || busy}
             onClick={() => void handleToggleInstall()}
             className="font-mono-data rounded border border-[var(--border-strong)] bg-[var(--text-primary)] px-3 py-1.5 text-xs text-[var(--bg-canvas)] hover:opacity-90 disabled:opacity-50"
@@ -165,9 +180,11 @@ export function HookBridgeModal({ open, hud, onClose }: HookBridgeModalProps) {
               : preview?.installed
                 ? 'uninstall hook'
                 : 'install hook'}
-          </button>
+          </motion.button>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

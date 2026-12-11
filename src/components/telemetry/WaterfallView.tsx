@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Warning } from '@phosphor-icons/react';
+import { motion } from 'motion/react';
+import { SPRING_BOUNCY, SPRING_GENTLE } from '../../lib/motion';
 import { buildWaterfallModel } from '../../lib/waterfall';
 import type { SessionSnapshot } from '../../types/telemetry';
 
@@ -48,20 +50,31 @@ export function WaterfallView({
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface-tile)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-grid)] px-4 py-2">
         <div className="flex items-center gap-1.5">
-          {(['all', 'slow', 'tools'] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setFilter(f)}
-              className={`font-mono-data rounded px-2 py-1 text-[11px] transition-colors ${
-                filter === f
-                  ? 'border border-[var(--border-strong)] bg-[var(--surface-box)] text-[var(--text-primary)]'
-                  : 'border border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-box)]'
-              }`}
-            >
-              {f}
-            </button>
-          ))}
+          {(['all', 'slow', 'tools'] as const).map((f) => {
+            const active = filter === f;
+            return (
+              <motion.button
+                key={f}
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                onClick={() => setFilter(f)}
+                className={`font-mono-data relative rounded px-2 py-1 text-[11px] transition-colors ${
+                  active
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--surface-box)]/60'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="waterfall-filter-pill"
+                    transition={SPRING_BOUNCY}
+                    className="absolute inset-0 rounded border border-[var(--border-strong)] bg-[var(--surface-box)]"
+                  />
+                )}
+                <span className="relative z-10">{f}</span>
+              </motion.button>
+            );
+          })}
         </div>
 
         <div className="font-mono-data flex items-center gap-4 text-[11px] text-[var(--text-muted)]">
@@ -131,13 +144,17 @@ export function WaterfallView({
                     </div>
                   </div>
 
-                  <div className="relative h-4 w-full rounded-xs bg-[var(--surface-box)]">
-                    <div
+                  <div className="relative h-4 w-full overflow-hidden rounded-xs bg-[var(--surface-box)]">
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={SPRING_GENTLE}
                       className="absolute top-0.5 bottom-0.5 rounded-xs"
                       style={{
                         left: `${Math.min(leftPct, 99)}%`,
                         width: `${Math.min(widthPct, 100 - leftPct)}%`,
                         backgroundColor: barColor,
+                        transformOrigin: 'left center',
                       }}
                     />
                   </div>

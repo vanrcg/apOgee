@@ -103,13 +103,18 @@ fn design_systems_dir(root: &Path) -> PathBuf {
     root.join("design-systems")
 }
 
-fn target_rules_dir(
+fn target_paths(
     root: &Path,
     scope: ConfigScope,
     workspace_path: Option<&str>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, PathBuf), String> {
     match scope {
-        ConfigScope::Global => Ok(root.join("rules")),
+        ConfigScope::Global => {
+            let gemini_home = root
+                .parent()
+                .ok_or_else(|| "Unable to resolve ~/.gemini directory".to_string())?;
+            Ok((gemini_home.join("GEMINI.md"), root.join("rules")))
+        }
         ConfigScope::Workspace => {
             let ws = workspace_path
                 .map(str::trim)
@@ -119,9 +124,55 @@ fn target_rules_dir(
             if !ws_path.exists() {
                 return Err(format!("Workspace path does not exist: {}", ws));
             }
-            Ok(ws_path.join(".gemini").join("rules"))
+            Ok((
+                ws_path.join("GEMINI.md"),
+                ws_path.join(".agents").join("rules"),
+            ))
         }
     }
+}
+
+const APOGEE_BLOCK_START: &str = "<!-- apogee:config:start -->";
+const APOGEE_BLOCK_END: &str = "<!-- apogee:config:end -->";
+
+fn upsert_gemini_md_block(gemini_md: &Path, mode: ExecutionMode, design_md: Option<(&str, &str)>) -> Result<(), String> {
+    let existing = fs::read_to_string(gemini_md).unwrap_or_default();
+    let stripped = match (existing.find(APOGEE_BLOCK_START), existing.find(APOGEE_BLOCK_END)) {
+        (Some(start), Some(end)) if end >= start => {
+            let before = existing[..start].trim_end();
+            let after = existing[end + APOGEE_BLOCK_END.len()..].trim_start();
+            match (before.is_empty(), after.is_empty()) {
+                (true, true) => String::new(),
+                (false, true) => format!("{before}\n"),
+                (true, false) => format!("{after}\n"),
+                (false, false) => format!("{before}\n\n{after}\n"),
+            }
+        }
+        _ => existing,
+    };
+
+    let mut section = String::new();
+    section.push_str(APOGEE_BLOCK_START);
+    section.push('\n');
+    section.push_str(render_mode_body(mode));
+    if let Some((slug, body)) = design_md {
+        section.push_str(&format!(
+            "\n# Active Design System: {} (Managed by apOgee)\n\n{}\n",
+            title_from_slug(slug),
+            body.trim()
+        ));
+    }
+    section.push_str(APOGEE_BLOCK_END);
+
+    let next = if stripped.trim().is_empty() {
+        format!("{section}\n")
+    } else {
+        format!("{}\n\n{section}\n", stripped.trim_end())
+    };
+    if let Some(parent) = gemini_md.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create GEMINI.md parent dir: {e}"))?;
+    }
+    fs::write(gemini_md, next).map_err(|e| format!("Failed to write GEMINI.md: {e}"))
 }
 
 fn load_persisted(root: &Path) -> PersistedConfig {
@@ -140,7 +191,7 @@ fn save_persisted(root: &Path, cfg: &PersistedConfig) -> Result<(), String> {
         .map_err(|e| format!("Failed to write apogee-config.json: {e}"))
 }
 
-fn render_mode_markdown(mode: ExecutionMode) -> &'static str {
+fn render_mode_body(mode: ExecutionMode) -> &'static str {
     match mode {
         ExecutionMode::Direct => {
             "# Active Execution Mode: Direct Implementation (Managed by apOgee)\n\n\
@@ -159,6 +210,10 @@ fn render_mode_markdown(mode: ExecutionMode) -> &'static str {
             - Require plan/review artifacts and verification gates before completion.\n"
         }
     }
+}
+
+fn render_mode_markdown(mode: ExecutionMode) -> String {
+    format!("---\ntrigger: always_on\n---\n\n{}", render_mode_body(mode))
 }
 
 pub fn sanitize_slug(raw: &str) -> String {
@@ -270,13 +325,25 @@ fn state_in(root: &Path) -> ConfiguratorState {
     }
 }
 
+fn load_active_design_content(root: &Path, slug: Option<&str>) -> Result<Option<(String, String)>, String> {
+    let Some(s) = slug.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let pack_dir = design_systems_dir(root).join(s);
+    let md_path = find_pack_markdown(&pack_dir)
+        .ok_or_else(|| format!("Design system pack '{}' not found", s))?;
+    let content = fs::read_to_string(&md_path)
+        .map_err(|e| format!("Failed to read design system '{}': {e}", s))?;
+    Ok(Some((s.to_string(), content)))
+}
+
 fn set_mode_in(
     root: &Path,
     scope: ConfigScope,
     workspace_path: Option<&str>,
     mode: ExecutionMode,
 ) -> Result<ConfiguratorState, String> {
-    let rules_dir = target_rules_dir(root, scope, workspace_path)?;
+    let (gemini_md, rules_dir) = target_paths(root, scope, workspace_path)?;
     fs::create_dir_all(&rules_dir).map_err(|e| format!("Failed to create rules dir: {e}"))?;
     fs::write(rules_dir.join("active_mode.md"), render_mode_markdown(mode))
         .map_err(|e| format!("Failed to write active_mode.md: {e}"))?;
@@ -286,6 +353,12 @@ fn set_mode_in(
     if let Some(ws) = workspace_path.map(str::trim).filter(|s| !s.is_empty()) {
         cfg.last_workspace_path = Some(ws.to_string());
     }
+    let active_ds = load_active_design_content(root, cfg.active_design_system.as_deref()).ok().flatten();
+    upsert_gemini_md_block(
+        &gemini_md,
+        mode,
+        active_ds.as_ref().map(|(s, c)| (s.as_str(), c.as_str())),
+    )?;
     save_persisted(root, &cfg)?;
     Ok(state_in(root))
 }
@@ -308,19 +381,14 @@ fn activate_design_system_in(
     workspace_path: Option<&str>,
     slug: Option<&str>,
 ) -> Result<ConfiguratorState, String> {
-    let rules_dir = target_rules_dir(root, scope, workspace_path)?;
+    let (gemini_md, rules_dir) = target_paths(root, scope, workspace_path)?;
     let target_file = rules_dir.join("active_design_system.md");
 
-    let next_slug = slug.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    if let Some(ref s) = next_slug {
-        let pack_dir = design_systems_dir(root).join(s);
-        let md_path = find_pack_markdown(&pack_dir)
-            .ok_or_else(|| format!("Design system pack '{}' not found", s))?;
-        let content = fs::read_to_string(&md_path)
-            .map_err(|e| format!("Failed to read design system '{}': {e}", s))?;
+    let active_ds = load_active_design_content(root, slug)?;
+    if let Some((ref s, ref content)) = active_ds {
         fs::create_dir_all(&rules_dir).map_err(|e| format!("Failed to create rules dir: {e}"))?;
         let wrapped = format!(
-            "<!-- apogee:design-system:{} -->\n# Active Design System: {} (Managed by apOgee)\n\n{}",
+            "---\ntrigger: always_on\n---\n\n<!-- apogee:design-system:{} -->\n# Active Design System: {} (Managed by apOgee)\n\n{}",
             s,
             title_from_slug(s),
             content
@@ -333,10 +401,15 @@ fn activate_design_system_in(
     }
 
     let mut cfg = load_persisted(root);
-    cfg.active_design_system = next_slug;
+    cfg.active_design_system = active_ds.as_ref().map(|(s, _)| s.clone());
     if let Some(ws) = workspace_path.map(str::trim).filter(|s| !s.is_empty()) {
         cfg.last_workspace_path = Some(ws.to_string());
     }
+    upsert_gemini_md_block(
+        &gemini_md,
+        cfg.execution_mode,
+        active_ds.as_ref().map(|(s, c)| (s.as_str(), c.as_str())),
+    )?;
     save_persisted(root, &cfg)?;
     Ok(state_in(root))
 }
@@ -423,19 +496,23 @@ mod tests {
     use super::*;
 
     fn temp_root(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        let base = std::env::temp_dir().join(format!(
             "apogee-cfg-test-{}-{}",
             name,
             std::process::id()
         ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+        let _ = fs::remove_dir_all(&base);
+        let config_root = base.join("config");
+        fs::create_dir_all(&config_root).unwrap();
+        config_root
     }
 
     #[test]
     fn mode_switch_writes_active_mode_without_touching_other_rules() {
         let root = temp_root("mode");
+        let gemini_md = root.parent().unwrap().join("GEMINI.md");
+        fs::write(&gemini_md, "# Existing User Rules\n- Keep me\n").unwrap();
+
         let rules = root.join("rules");
         fs::create_dir_all(&rules).unwrap();
         fs::write(rules.join("adaptive_hybrid.md"), "user rule").unwrap();
@@ -443,11 +520,16 @@ mod tests {
         let state = set_mode_in(&root, ConfigScope::Global, None, ExecutionMode::Direct).unwrap();
         assert_eq!(state.execution_mode, ExecutionMode::Direct);
         assert_eq!(fs::read_to_string(rules.join("adaptive_hybrid.md")).unwrap(), "user rule");
-        assert!(fs::read_to_string(rules.join("active_mode.md"))
-            .unwrap()
-            .contains("Direct Implementation"));
 
-        let _ = fs::remove_dir_all(&root);
+        let active_mode = fs::read_to_string(rules.join("active_mode.md")).unwrap();
+        assert!(active_mode.contains("trigger: always_on"));
+        assert!(active_mode.contains("Direct Implementation"));
+
+        let updated_gemini = fs::read_to_string(&gemini_md).unwrap();
+        assert!(updated_gemini.contains("# Existing User Rules"));
+        assert!(updated_gemini.contains("Direct Implementation"));
+
+        let _ = fs::remove_dir_all(root.parent().unwrap());
     }
 
     #[test]
@@ -466,12 +548,16 @@ mod tests {
         .unwrap();
         assert_eq!(state.active_design_system.as_deref(), Some("swiss-brutalist"));
         let active_md = fs::read_to_string(root.join("rules").join("active_design_system.md")).unwrap();
+        assert!(active_md.contains("trigger: always_on"));
         assert!(active_md.contains("Swiss Brutalist"));
+
+        let gemini_md = fs::read_to_string(root.parent().unwrap().join("GEMINI.md")).unwrap();
+        assert!(gemini_md.contains("Swiss Brutalist"));
 
         let cleared = activate_design_system_in(&root, ConfigScope::Global, None, None).unwrap();
         assert!(cleared.active_design_system.is_none());
         assert!(!root.join("rules").join("active_design_system.md").exists());
 
-        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(root.parent().unwrap());
     }
 }
